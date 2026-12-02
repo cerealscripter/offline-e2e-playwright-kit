@@ -797,6 +797,11 @@ def _collect_functions_recursive(
                 "lines": max(1, end_line - child.lineno + 1),
                 "complexity": _score_function_body(child),
                 "nesting": _max_nesting_depth(child),
+                "bool_ops": sum(
+                    1 for n in ast.walk(child)
+                    if isinstance(n, (ast.BoolOp, ast.UnaryOp))
+                    and (isinstance(n, ast.BoolOp) or isinstance(n.op, ast.Not))
+                ),
             })
             _collect_functions_recursive(child, f"{qual}.<locals>", rel_file, out)
         else:
@@ -917,7 +922,7 @@ def format_complexity(data: dict[str, Any]) -> str:
     for idx, row in enumerate(data["ranked"], 1):
         flag = " [HIGH]" if row["complexity"] >= data["threshold"] else ""
         lines.append(
-            f"  {idx:>2}. score={row['complexity']:>2} nest={row['nesting']} | {row['file']}:{row['line']} "
+            f"  {idx:>2}. score={row['complexity']:>2} nest={row['nesting']} boolops={row.get('bool_ops', 0)} | {row['file']}:{row['line']} "
             f"{row['qualname']} ({row['lines']}L){flag}"
         )
     if any("missed_lines" in e for e in data["ranked"]):
@@ -1710,6 +1715,8 @@ def analyze_git_forensics(
     by_weekday: Counter[str] = Counter()
     by_hour: Counter[str] = Counter()
     commits_file_churn: list[dict[str, int]] = []
+    type_counts: Counter[str] = Counter()
+    per_author_types: dict[str, Counter[str]] = defaultdict(Counter)
 
     for line in log_proc.stdout.splitlines():
         if line.startswith("@@@COMMIT@@@"):
@@ -1743,6 +1750,13 @@ def analyze_git_forensics(
             a_rec["subjects"].append(subject)
 
             issues = _score_commit_message(subject)
+            match = re.match(r"^([A-Za-z][\w-]*)(?:\([^)]*\))?!?:\s", subject)
+            if match:
+                type_counts[match.group(1).lower()] += 1
+                per_author_types[author][match.group(1).lower()] += 1
+            else:
+                type_counts["<non-conventional>"] += 1
+                per_author_types[author]["<non-conventional>"] += 1
             if issues:
                 flagged_commits.append({
                     "sha": sha[:10],
@@ -1897,6 +1911,23 @@ def analyze_git_forensics(
         if commit_count
         else 100.0
     )
+    compliance_pct = (
+        round(((commit_count - type_counts.get("<non-conventional>", 0)) / commit_count) * 100.0, 2)
+        if commit_count
+        else 100.0
+    )
+    author_compliance = [
+        {
+            "author": author,
+            "commits": sum(counts.values()),
+            "conventional_pct": round(
+                ((sum(counts.values()) - counts.get("<non-conventional>", 0)) / max(1, sum(counts.values()))) * 100.0,
+                2,
+            ),
+            "types": dict(sorted(counts.items())),
+        }
+        for author, counts in sorted(per_author_types.items())
+    ]
 
     # Large blobs via git rev-list + git cat-file --batch-check (no shell pipes)
     rev_proc = run_git(git_root, "rev-list", "--objects", "--all")
@@ -1949,6 +1980,11 @@ def analyze_git_forensics(
             "total_commits": commit_count,
             "flagged_count": len(flagged_commits),
             "flagged_commits": flagged_commits[:top],
+        },
+        "conventional_compliance": {
+            "pct": compliance_pct,
+            "type_counts": dict(sorted(type_counts.items())),
+            "by_author": author_compliance,
         },
         "large_blobs": large_blobs,
         "ownership": ownership[:top],
@@ -2082,6 +2118,11 @@ def format_git_forensics(data: dict[str, Any]) -> str:
     )
     for fc in cq["flagged_commits"][:10]:
         lines.append(f"  ! {fc['sha']} ({fc['author']}): '{fc['subject']}' -> {', '.join(fc['issues'])}")
+    comp = data.get("conventional_compliance")
+    if comp:
+        lines.append(f"Conventional commits: {comp['pct']}% | types: {comp['type_counts']}")
+        for a in comp["by_author"][:5]:
+            lines.append(f"  - {a['author']}: {a['conventional_pct']}% ({a['commits']} commits)")
     lines.append("Largest git blobs:")
     for b in data["large_blobs"][:10]:
         lines.append(f"  - {b['bytes']:>9} B ({b['kb']:>7} KB) {b['oid']} {b['path']}")
@@ -2426,6 +2467,7 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
     screenshots = 0
     resources = 0
     ndjson_records = 0
+    screenshot_sizes: list[dict[str, Any]] = []
     loopback = {"", "localhost", "127.0.0.1", "::1"}
 
     action_timestamps: list[float] = []
@@ -2441,6 +2483,7 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
             lower = info.filename.lower()
             if lower.endswith((".png", ".jpg", ".jpeg", ".webp")):
                 screenshots += 1
+                screenshot_sizes.append({"name": info.filename, "bytes": info.file_size})
             if lower.startswith("resources/"):
                 resources += 1
             if lower.endswith((".trace", ".network", ".stacks")):
@@ -2507,6 +2550,17 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
                             if host not in loopback:
                                 non_loopback_hosts.add(host)
 
+    screenshot_outliers: list[dict[str, Any]] = []
+    if len(screenshot_sizes) >= 3:
+        sizes = [s["bytes"] for s in screenshot_sizes]
+        mean = sum(sizes) / len(sizes)
+        sd = math.sqrt(sum((v - mean) ** 2 for v in sizes) / len(sizes))
+        if sd > 0:
+            screenshot_outliers = sorted(
+                (s for s in screenshot_sizes if s["bytes"] > mean + 2 * sd),
+                key=lambda s: -s["bytes"],
+            )
+
     return {
         "command": "trace-parse",
         "kind": "playwright-zip",
@@ -2514,6 +2568,7 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
         "archive_entries": len(entries),
         "total_uncompressed_bytes": sum(e["size"] for e in entries),
         "screenshots": screenshots,
+        "screenshot_outliers": screenshot_outliers,
         "resources": resources,
         "ndjson_records": ndjson_records,
         "event_types": dict(sorted(event_types.items())),
@@ -2785,6 +2840,7 @@ def analyze_trace_parse(
     kind: str = "auto",
     profile: int = 10,
     allow_hosts: list[str] | None = None,
+    screenshot_outliers: bool = False,
 ) -> dict[str, Any]:
     if not file_path.exists():
         raise FileNotFoundError(f"Trace file does not exist: {file_path}")
@@ -2829,6 +2885,8 @@ def analyze_trace_parse(
 
     if chosen == "playwright-zip":
         data = _parse_playwright_zip(file_path)
+        if not screenshot_outliers:
+            data["screenshot_outliers"] = []
         data["profile"] = _action_profile(data, profile)
         if allow_hosts is not None:
             allowed = {h.strip().lower() for h in allow_hosts if h.strip()}
@@ -2930,6 +2988,10 @@ def format_trace_parse(data: dict[str, Any]) -> str:
             f"Screenshots: {data['screenshots']} | NDJSON records: {data['ndjson_records']}"
         )
         lines.append(f"Event types: {data['event_types'] or 'none'}")
+        if data.get("screenshot_outliers"):
+            lines.append("Screenshot size outliers (> mean + 2 stdev):")
+            for s in data["screenshot_outliers"][:10]:
+                lines.append(f"  - {s['name']}: {s['bytes']} bytes")
         if data.get("failure_categories"):
             cats = ", ".join(f"{k}={v}" for k, v in data["failure_categories"].items())
             lines.append(f"Failure root-cause hints: {cats}")
@@ -4452,6 +4514,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_tr.add_argument("--profile", type=int, default=10, help="Top-N slowest actions/tests profile (default: 10).")
     p_tr.add_argument("--allow-hosts", default=None, help="Comma-separated non-loopback hosts allowed in Playwright traces.")
+    p_tr.add_argument("--screenshot-outliers", action="store_true", help="Report oversized Playwright screenshots.")
 
     p_err = sub.add_parser("error-triage", parents=[sub_common], help="Group JUnit XML failures/errors by root cause and rank slowest tests.")
     p_err.add_argument("junit_xml", help="Path to JUnit XML report.")
@@ -4572,7 +4635,13 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "trace-parse":
             fpath = Path(args.file)
             allowed = [h.strip() for h in args.allow_hosts.split(",") if h.strip()] if args.allow_hosts else None
-            payload = analyze_trace_parse(fpath, kind=args.kind, profile=args.profile, allow_hosts=allowed)
+            payload = analyze_trace_parse(
+                fpath,
+                kind=args.kind,
+                profile=args.profile,
+                allow_hosts=allowed,
+                screenshot_outliers=args.screenshot_outliers,
+            )
             _emit_result(args, payload, format_trace_parse, Path(args.repo) if args.repo else fpath)
             return 0
 

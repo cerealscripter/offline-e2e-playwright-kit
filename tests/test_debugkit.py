@@ -1682,6 +1682,63 @@ def test_error_triage_env_fingerprints(tmp_path: Path):
     assert "Environment fingerprint hints" in txt.stdout
 
 
+def test_trace_parse_screenshot_outliers(tmp_path: Path):
+    zip_path = tmp_path / "pw.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for name, size in (
+            ("a.png", 100), ("b.png", 120), ("c.png", 110),
+            ("d.png", 105), ("e.png", 115), ("huge.png", 10000),
+        ):
+            zf.writestr("test-results/" + name, b"x" * size)
+    plain = _run_cli(["trace-parse", str(zip_path), "--format", "json"])
+    assert json.loads(plain.stdout)["screenshot_outliers"] == []
+    proc = _run_cli([
+        "trace-parse", str(zip_path), "--screenshot-outliers", "--format", "json",
+    ])
+    assert proc.returncode == 0
+    outliers = json.loads(proc.stdout)["screenshot_outliers"]
+    assert [o["name"] for o in outliers] == ["test-results/huge.png"], outliers
+    txt = _run_cli(["trace-parse", str(zip_path), "--screenshot-outliers"])
+    assert "Screenshot size outliers" in txt.stdout
+
+
+def test_complexity_bool_op_hint(tmp_path: Path):
+    src = tmp_path / "booly.py"
+    src.write_text(
+        "def simple():\n    return 1\n\n"
+        "def tricky(a, b, c):\n    if a and (b or not c):\n        return 1\n    return 0\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["complexity", str(src), "--format", "json"])
+    assert proc.returncode == 0
+    rows = {r["qualname"]: r for r in json.loads(proc.stdout)["ranked"]}
+    assert rows["tricky"]["bool_ops"] >= 3, rows["tricky"]
+    assert rows["simple"]["bool_ops"] == 0
+    txt = _run_cli(["complexity", str(src)])
+    assert "boolops=" in txt.stdout
+
+
+def test_git_forensics_conventional_compliance(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: add a", check=True)
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "random message", check=True)
+    proc = _run_cli(["git-forensics", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    comp = json.loads(proc.stdout)["conventional_compliance"]
+    assert comp["pct"] == 50.0
+    assert comp["type_counts"]["feat"] == 1
+    assert comp["type_counts"]["<non-conventional>"] == 1
+    assert comp["by_author"][0]["conventional_pct"] == 50.0
+    txt = _run_cli(["git-forensics", "--repo", str(repo)])
+    assert "Conventional commits:" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1769,6 +1826,9 @@ def _run_standalone() -> int:
         test_ast_summary_decorator_audit,
         test_git_forensics_author_pairing,
         test_error_triage_env_fingerprints,
+        test_trace_parse_screenshot_outliers,
+        test_complexity_bool_op_hint,
+        test_git_forensics_conventional_compliance,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
