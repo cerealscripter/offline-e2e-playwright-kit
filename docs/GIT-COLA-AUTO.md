@@ -135,7 +135,7 @@ Compliant `cola_bridge` action — prompt without an `"$ARGS"` token (the bridge
 ]
 ```
 
-The equivalent `debugkit` action would need `"extra_args": ["\"$ARGS\""]` because debugkit does not read the injected env itself.
+The exemption is defined by `PROMPT_TOKEN_EXEMPT_MODULES = frozenset({"cola_bridge"})` in `tools/gen_cola_config.py`; unknown/custom modules must pass tokens unless added to that allowlist.
 
 ### List all generated actions (name + target)
 

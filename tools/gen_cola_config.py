@@ -32,6 +32,10 @@ MODULE_FILES = {
     "cola_bridge": "tools/cola_bridge.py",
 }
 
+# Modules in this set read Git Cola's ARGS/REVISION from os.environ directly,
+# so their manifest actions do not need "$ARGS"/"$REVISION" CLI tokens.
+PROMPT_TOKEN_EXEMPT_MODULES: frozenset[str] = frozenset({"cola_bridge"})
+
 FORBIDDEN_SHELL_PATTERNS = (
     re.compile(r"\bsh\s+-c\b", re.IGNORECASE),
     re.compile(r"\bbash\b", re.IGNORECASE),
@@ -728,10 +732,10 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
                     f"(already used by {seen_shortcuts[norm]!r})"
                 )
             seen_shortcuts[norm] = spec.name
-        # debugkit.py does not read Git Cola env vars itself: prompt-driven actions
-        # must pass the injected value through an explicit "$ARGS"/"$REVISION" token.
-        # cola_bridge.py reads os.environ directly, so it is exempt.
-        if spec.module == "debugkit":
+        # Modules outside PROMPT_TOKEN_EXEMPT_MODULES do not read Git Cola env
+        # vars themselves: prompt-driven actions must pass the injected value
+        # through an explicit "$ARGS"/"$REVISION" token.
+        if spec.module not in PROMPT_TOKEN_EXEMPT_MODULES:
             checks = (
                 ("argprompt", "$ARGS"),
                 ("revprompt", "$REVISION"),
@@ -1006,7 +1010,7 @@ def check_prompts(specs: Iterable[ToolSpec]) -> dict[str, object]:
 
         if spec.argprompt is not None:
             counts["argprompt"] += 1
-            if spec.module == "debugkit" and not has_args_token:
+            if spec.module not in PROMPT_TOKEN_EXEMPT_MODULES and not has_args_token:
                 violations.append(f"{spec.name}: argprompt without $ARGS token")
                 counts["missing_token"] += 1
         elif has_args_token:
@@ -1015,7 +1019,7 @@ def check_prompts(specs: Iterable[ToolSpec]) -> dict[str, object]:
 
         if spec.revprompt is not None:
             counts["revprompt"] += 1
-            if spec.module == "debugkit" and not has_revision_token:
+            if spec.module not in PROMPT_TOKEN_EXEMPT_MODULES and not has_revision_token:
                 violations.append(f"{spec.name}: revprompt without $REVISION token")
                 counts["missing_token"] += 1
         elif has_revision_token:

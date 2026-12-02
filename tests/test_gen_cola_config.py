@@ -1260,6 +1260,45 @@ def test_diff_manifest_drift_detection() -> None:
     assert "cola_bridge:brand-new-bridge-cmd" in report["parser_but_unconfigured"]
 
 
+def test_check_prompts_unknown_module_requires_token(tmp_path: Path) -> None:
+    manifest = tmp_path / "custom_module.json"
+    manifest.write_text(json.dumps([
+        {
+            "name": "Debug/Custom/Needs Token",
+            "module": "custom_tool",
+            "function": "do-thing",
+            "argprompt": "Value",
+            "shortcut": "Ctrl+Shift+Alt+A",
+        }
+    ]), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--manifest", str(manifest), "--check-prompts", "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is False
+    assert any("argprompt without $ARGS" in item for item in payload["violations"])
+
+
+def test_check_prompts_allowlist_exemption_via_monkeypatch() -> None:
+    spec = gcg.ToolSpec(
+        "Debug/Custom/Exempt", "custom_tool", "do-thing", argprompt="Value"
+    )
+    flagged = gcg.check_prompts([spec])
+    assert flagged["ok"] is False
+
+    original = gcg.PROMPT_TOKEN_EXEMPT_MODULES
+    gcg.PROMPT_TOKEN_EXEMPT_MODULES = original | {"custom_tool"}
+    try:
+        exempt = gcg.check_prompts([spec])
+    finally:
+        gcg.PROMPT_TOKEN_EXEMPT_MODULES = original
+    assert exempt["ok"] is True
+    assert exempt["total_violations"] == 0
+
+
 def test_check_prompts_cola_bridge_env_exemption(tmp_path: Path) -> None:
     manifest = tmp_path / "bridge_ok.json"
     manifest.write_text(json.dumps([
