@@ -435,6 +435,68 @@ def test_python_path_absolute_venv(tmp_path: Path) -> None:
     )
 
 
+def test_json_out_writes_valid_artifact(tmp_path: Path) -> None:
+    artifact = tmp_path / "nested" / "audit.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--verify-only",
+            "--strict",
+            "--json-out",
+            str(artifact),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    assert artifact.exists()
+    payload = json.loads(artifact.read_text(encoding="utf-8"))
+    assert payload["status"] == "verified"
+    assert payload["tools"] == 48
+    assert payload["keys"] == 165
+    assert payload["strict"] is True
+    assert str(artifact) in proc.stdout
+
+
+def test_diff_manifest_clean() -> None:
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"), "--diff-manifest", "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    assert payload["total_drift"] == 0
+    assert set(payload["configured"]) == {"debugkit", "cola_bridge"}
+    assert len(payload["configured"]["cola_bridge"]) == 9
+
+
+def test_diff_manifest_drift_detection() -> None:
+    original = gcg.discover_tool_subcommands
+
+    def mock_discover(script_path: Path) -> set[str]:
+        if script_path.name == "debugkit.py":
+            return {"ast-summary"}  # many configured-but-missing
+        return {"e2e-run", "brand-new-bridge-cmd"}  # extra parser cmd
+
+    gcg.discover_tool_subcommands = mock_discover
+    try:
+        report = gcg.diff_manifest(gcg.default_manifest(), ROOT)
+    finally:
+        gcg.discover_tool_subcommands = original
+
+    assert report["ok"] is False
+    assert report["total_drift"] > 0
+    assert any(x.startswith("debugkit:") for x in report["configured_but_missing"])
+    assert "cola_bridge:brand-new-bridge-cmd" in report["parser_but_unconfigured"]
+
+
 def test_check_prompts_default_manifest() -> None:
     proc = subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"), "--check-prompts", "--json"],

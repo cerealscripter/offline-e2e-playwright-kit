@@ -734,6 +734,41 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
     return items
 
 
+def write_json_artifact(path: Path, payload: object) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def diff_manifest(specs: Iterable[ToolSpec], repo_root: Path) -> dict[str, object]:
+    """Compare configured subcommands against sibling tool parser registries."""
+    items = list(specs)
+    configured: dict[str, sorted] = {}
+    discovered: dict[str, sorted] = {}
+    configured_but_missing: list[str] = []
+    parser_but_unconfigured: list[str] = []
+    for module in sorted({s.module for s in items}):
+        configured[module] = sorted({s.subcommand for s in items if s.module == module})
+        script = resolve_module_script(module, repo_root)
+        discovered[module] = sorted(discover_tool_subcommands(script))
+        for sub in configured[module]:
+            if sub not in discovered[module]:
+                configured_but_missing.append(f"{module}:{sub}")
+        for sub in discovered[module]:
+            if sub not in configured[module]:
+                parser_but_unconfigured.append(f"{module}:{sub}")
+    total = len(configured_but_missing) + len(parser_but_unconfigured)
+    return {
+        "ok": total == 0,
+        "configured": configured,
+        "parser": discovered,
+        "configured_but_missing": configured_but_missing,
+        "parser_but_unconfigured": parser_but_unconfigured,
+        "total_drift": total,
+    }
+
+
 def check_prompts(specs: Iterable[ToolSpec]) -> dict[str, object]:
     """Audit prompt/token consistency across a manifest.
 
@@ -1149,6 +1184,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--portable-token", default=DEFAULT_PORTABLE_TOKEN, help="Placeholder token for --portable")
     ap.add_argument("--python-path", default=DEFAULT_PYTHON_PATH, help="Interpreter token for every cmd (default: python; e.g. python3 or /opt/e2e-venv/bin/python)")
     ap.add_argument("--check-prompts", action="store_true", help="Audit prompt/token consistency and exit nonzero on violations")
+    ap.add_argument("--diff-manifest", action="store_true", help="Compare manifest subcommands against sibling tool parsers (read-only)")
+    ap.add_argument("--json-out", type=Path, default=None, help="Write audit result JSON to path (verify/check-prompts/diff-manifest)")
     ap.add_argument("--verify-only", action="store_true", help="Verify existing config without writing")
     ap.add_argument("--strict", action="store_true", help="Verify every cmd subcommand exists in target tool parser")
     ap.add_argument("--install", action="store_true", help="Add output file to global git include.path (dry-run unless --apply)")
@@ -1171,6 +1208,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check_prompts:
         report = check_prompts(raw_specs)
+        if args.json_out:
+            write_json_artifact(args.json_out, report)
         if args.json:
             print(json.dumps(report, indent=2))
         else:
@@ -1181,6 +1220,20 @@ def main(argv: list[str] | None = None) -> int:
             for line in report["violations"]:
                 print("  - " + line)
         return 0 if report["ok"] else 1
+
+    if args.diff_manifest:
+        drift = diff_manifest(raw_specs, args.repo_root)
+        if args.json_out:
+            write_json_artifact(args.json_out, drift)
+        if args.json:
+            print(json.dumps(drift, indent=2))
+        else:
+            print(f"[gen-cola-config] manifest drift: {drift['total_drift']} entries")
+            for line in drift["configured_but_missing"]:
+                print("  - configured but missing: " + line)
+            for line in drift["parser_but_unconfigured"]:
+                print("  - parser but unconfigured: " + line)
+        return 0 if drift["ok"] else 1
 
     specs = validate_manifest(raw_specs)
 
@@ -1257,6 +1310,9 @@ def main(argv: list[str] | None = None) -> int:
             "strict": args.strict,
         }
 
+    if args.json_out:
+        write_json_artifact(args.json_out, summary)
+        print(f"[gen-cola-config] JSON artifact -> {args.json_out}")
     if args.json:
         print(json.dumps(summary, indent=2))
     else:

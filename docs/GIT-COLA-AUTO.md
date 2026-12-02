@@ -30,6 +30,22 @@ Apply globally (forward-slash path, no duplicates):
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --install --apply --json
 ```
 
+### Compare manifest against sibling parsers (`--diff-manifest`)
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --diff-manifest --json
+```
+
+Read-only introspection of `tools/debugkit.py` / `tools/cola_bridge.py`; reports `configured_but_missing` and `parser_but_unconfigured` and exits nonzero on drift.
+
+### Write audit results to a file (`--json-out`)
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --strict --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-audit.json"
+```
+
+`--json-out` is supported by `--verify-only`, `--check-prompts`, and `--diff-manifest`; parent directories are created automatically.
+
 ### Audit prompt/token consistency (`--check-prompts`)
 
 ```powershell
