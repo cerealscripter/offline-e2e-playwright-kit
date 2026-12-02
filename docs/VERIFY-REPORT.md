@@ -210,3 +210,26 @@ Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/dat
 **Notes:** no code regressions; test suites grew 37/30. New P2 gate limitation: `--report-summary` fails on clean checkout because prerequisite JSON artifacts are gitignored/absent — coordinator should run audits with `--json-out` before treating it as a gate. Residual P2: pytest unavailable; BOM in `test_gen_cola_config.py`.
 
 **NEXT:** round 8 — re-run battery; verify in-flight edits landed; re-check 57/57, 48/165, 37/30 tests, 4 audits, report-summary preconditions, manifest, git sync. Stop only on explicit human STOP.
+
+---
+
+# ROUND 8 SNAPSHOT — 2026-12-01 (HEAD cae39bb -> c78c5b5, heavy in-flight BUILD edits)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report (temp audit artifacts were written only under `$env:TEMP\opencode`, outside the repo).
+
+| Check | Result | Exact command + output excerpt |
+|-------|--------|--------------------------------|
+| 8-1 DIRNAME | PASS | `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` `RC=0` |
+| 8-2 gitconfigs + 57/57 | PASS | `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shorts=0 dupnames=0 dupshorts=0 bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shorts=48 dupnames=0 dupshorts=0 bad=0 inline=0`; `TOTAL_CMDS=57 PYTHON_ONLY=57 SHELL_HITS=0` |
+| 8-3 48/165 keys + 4 audits | PASS | verify `48 tools, 165 keys` RC=0; prompts `0 violations (5 argprompt, 2 revprompt)` RC=0; drift `0 entries` RC=0; checksum `48 tools, 165 keys` RC=0 |
+| 8-4 py_compile (in-flight) | PASS | `PY_COMPILE_TOTAL=27 FAILS=0` (all `.py` compile, incl. in-flight `tools/debugkit.py`, `tools/gen_cola_config.py`, `tests/test_gen_cola_config.py`) |
+| 8-5 standalone gen tests | PASS | `py -3 tests/test_gen_cola_config.py` -> `ALL 43 TESTS PASSED RC=0` (37->39->43 as BUILD edits landed) |
+| 8-6 standalone debugkit tests | **FAIL (in-flight)** | at cae39bb: `26/30`, then at c4e101c `30/33` (`coverage_path NameError`, `KeyError 'coverage_gaps'`), then `32/33` (`test_git_forensics_author_overlap`), final at c78c5b5: `Summary: 31/33 passed, 2 failed` with `test_trace_parse_validation_and_action_timing: AssertionError` and selftest `trace-parse:pw: NameError: name '_action_profile' is not defined`. Isolated direct calls of earlier failures returned PASS, indicating in-flight edits/order sensitivity. **P1 OPEN — builder must resolve before gate.** |
+| 8-7 report-summary precondition | **PASS (caveat confirmed)** | temp dir `$env:TEMP\opencode\cola-audit-r8`: `py -3 tools/gen_cola_config.py --verify-only --strict --json-out $tmp\cola-verify.json`, `--check-prompts --json-out $tmp\cola-prompts.json`, `--diff-manifest --json-out $tmp\cola-drift.json`, `--emit-manifest $tmp\cola-manifest-snapshot.json`, then `--verify-only --strict --json-out $tmp\cola-verify.json --checksum-manifest` -> writes `SHA256SUMS.txt`. `py -3 tools/gen_cola_config.py --report-summary --report-dir $tmp` -> `verify PASS 48 tools, 165 keys`, `prompts PASS 0 violations`, `drift PASS 0 drift entries`, `manifest PASS 48 tools, digest ok`, `RC=0`. Confirms Round-7 fresh-checkout `RC=1` was purely missing gitignored `artifacts/`; documented caveat. |
+| 8-8 XLSX / bundle / manifest | PASS | `SETUP.xlsx testzip=None sheets=8` (both); `BUNDLE testzip=None entries=13`; `MANIFEST entries=9 MISMATCHES=[]`; `SHA256SUMS_MATCH=True` |
+| 8-9 pytest collection | BLOCKED | `py -3 -m pytest --collect-only -q` -> `No module named pytest` (host env; no install) |
+| 8-10 git sync | PASS | `AHEAD_BEHIND= 0 0`, remote `cerealscripter/offline-e2e-playwright-kit`; no push by verifier |
+
+**Notes:** one real P1 remains open in in-flight `tools/debugkit.py` (trace-parse `_action_profile` NameError, plus flaky git-forensics/trace tests). All non-debugkit checks green. In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_gen_cola_config.py`, `tools/debugkit.py`. Residual P2: pytest unavailable; BOM in `tests/test_gen_cola_config.py`; report-summary requires pre-generated audit JSON + SHA256SUMS in report dir.
+
+**NEXT:** round 9 — re-run battery; confirm debugkit suite green after BUILD commits; re-check 57/57, 48/165, 43/gen + debugkit count, 4 audits, report-summary preconditions, manifest, git sync. Stop only on explicit human STOP.
