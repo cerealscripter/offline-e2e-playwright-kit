@@ -609,19 +609,27 @@ def normalize_shortcut(shortcut: str) -> str:
     return "+".join([*modifiers, *key])
 
 
+def _valid_modules_text() -> str:
+    return ", ".join(sorted(MODULE_FILES))
+
+
 def resolve_module_script(module: str, repo_root: Path) -> Path:
-    rel = MODULE_FILES.get(module, module).lstrip("/")
+    if module not in MODULE_FILES:
+        raise ValueError(
+            f"Unknown module {module!r}; valid modules: {_valid_modules_text()}"
+        )
+    rel = MODULE_FILES[module].lstrip("/")
     # Preserve POSIX-style absolute roots (e.g. /opt/e2e) verbatim; Windows
     # Path.resolve() would otherwise rewrite them to C:\opt\e2e.
     repo_posix = str(repo_root).replace("\\", "/")
     if repo_posix.startswith("/"):
         return Path(repo_posix.rstrip("/") + "/" + rel)
-    if module in MODULE_FILES:
-        return (repo_root.resolve() / MODULE_FILES[module]).resolve()
-    candidate = Path(module)
-    if candidate.is_absolute():
-        return candidate.resolve()
-    return (repo_root.resolve() / candidate).resolve()
+    path = (repo_root.resolve() / MODULE_FILES[module]).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Module {module!r} script is missing: {path} (expected under tools/)"
+        )
+    return path
 
 
 def resolve_module_script_str(
@@ -631,9 +639,13 @@ def resolve_module_script_str(
     portable: bool = False,
     portable_token: str = DEFAULT_PORTABLE_TOKEN,
 ) -> str:
+    if module not in MODULE_FILES:
+        raise ValueError(
+            f"Unknown module {module!r}; valid modules: {_valid_modules_text()}"
+        )
     if portable:
         token = portable_token.rstrip("/\\")
-        rel = MODULE_FILES.get(module, module)
+        rel = MODULE_FILES[module]
         rel_posix = Path(rel).as_posix().lstrip("/")
         return f"{token}/{rel_posix}"
     return resolve_module_script(module, repo_root).as_posix()

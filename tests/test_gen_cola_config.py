@@ -1260,6 +1260,40 @@ def test_diff_manifest_drift_detection() -> None:
     assert "cola_bridge:brand-new-bridge-cmd" in report["parser_but_unconfigured"]
 
 
+def test_module_registry_rejects_unknown_module(tmp_path: Path) -> None:
+    try:
+        gcg.resolve_module_script("bogus_module", ROOT)
+        raise AssertionError("Expected unknown module error")
+    except ValueError as exc:
+        assert "Unknown module" in str(exc)
+        assert "cola_bridge" in str(exc) and "debugkit" in str(exc)
+
+    manifest = tmp_path / "bad_module.json"
+    manifest.write_text(json.dumps([
+        {
+            "name": "Debug/Bogus/Action",
+            "module": "bogus_module",
+            "subcommand": "run",
+            "shortcut": "Ctrl+Shift+Alt+B",
+        }
+    ]), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--manifest", str(manifest), "--output", str(tmp_path / "out.gitconfig")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "Unknown module" in (proc.stderr + proc.stdout)
+
+
+def test_module_registry_known_modules_resolve_to_existing_files() -> None:
+    for module, rel in gcg.MODULE_FILES.items():
+        path = gcg.resolve_module_script(module, ROOT)
+        assert path.is_file(), f"Missing script for {module}: {path}"
+        assert path.parent == (ROOT / "tools").resolve()
+        assert path.as_posix().endswith(rel)
+
+
 def test_check_prompts_unknown_module_requires_token(tmp_path: Path) -> None:
     manifest = tmp_path / "custom_module.json"
     manifest.write_text(json.dumps([
