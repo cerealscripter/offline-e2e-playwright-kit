@@ -1620,6 +1620,68 @@ def test_trace_parse_network_method_status(tmp_path: Path):
     assert "Network methods" in txt.stdout
 
 
+def test_ast_summary_decorator_audit(tmp_path: Path):
+    src = tmp_path / "dec.py"
+    src.write_text(
+        "def plain(fn):\n    return fn\n\n"
+        "@plain\n"
+        "def a():\n    return 1\n\n"
+        "@plain()\n"
+        "def b():\n    return 2\n",
+        encoding="utf-8",
+    )
+    plain = _run_cli(["ast-summary", str(src), "--format", "json"])
+    assert "decorator-side-effect" not in json.loads(plain.stdout)["flag_counts"]
+    proc = _run_cli(["ast-summary", str(src), "--decorator-audit", "--format", "json"])
+    assert proc.returncode == 0
+    flags = [f for f in json.loads(proc.stdout)["flags"] if f["kind"] == "decorator-side-effect"]
+    assert len(flags) == 1
+    assert "plain(...)" in flags[0]["detail"]
+    txt = _run_cli(["ast-summary", str(src), "--decorator-audit"])
+    assert "decorator-side-effect" in txt.stdout
+
+
+def test_git_forensics_author_pairing(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    f = repo / "shared.py"
+    f.write_text("x = 0\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    debugkit.run_git(repo, "config", "user.name", "Second", check=True)
+    f.write_text("x = 1\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "fix: second", check=True)
+    proc = _run_cli(["git-forensics", "--pairing", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    pairs = json.loads(proc.stdout)["author_pairing"]
+    assert pairs[0]["shared_files"] == 1
+    assert {pairs[0]["author_a"], pairs[0]["author_b"]} == {"Test User", "Second"}
+    txt = _run_cli(["git-forensics", "--pairing", "--repo", str(repo)])
+    assert "Author pairing" in txt.stdout
+
+
+def test_error_triage_env_fingerprints(tmp_path: Path):
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        '<testsuite name="s" tests="2" failures="2" errors="0" time="0.2">'
+        '  <testcase classname="t" name="a" time="0.1">'
+        '    <failure type="ImportError" message="No module named playwright">tb</failure></testcase>'
+        '  <testcase classname="t" name="b" time="0.1">'
+        '    <failure type="OSError" message="[Errno 2] No such file or directory /usr/local/bin/chrome">tb</failure></testcase>'
+        '</testsuite>',
+        encoding="utf-8",
+    )
+    proc = _run_cli(["error-triage", str(junit), "--format", "json"])
+    assert proc.returncode == 0
+    hints = {h["hint"]: h for h in json.loads(proc.stdout)["env_fingerprints"]}
+    assert "missing-module" in hints
+    assert "os-path" in hints
+    txt = _run_cli(["error-triage", str(junit)])
+    assert "Environment fingerprint hints" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1704,6 +1766,9 @@ def _run_standalone() -> int:
         test_diff_impact_confidence_labels,
         test_imports_cycle_depth_heatmap,
         test_trace_parse_network_method_status,
+        test_ast_summary_decorator_audit,
+        test_git_forensics_author_pairing,
+        test_error_triage_env_fingerprints,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

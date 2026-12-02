@@ -334,7 +334,7 @@ def _cycle_risk_imports(tree: ast.Module) -> list[dict[str, Any]]:
     return sorted(out, key=lambda x: (x["line"], x["module"], x["context"]))
 
 
-def analyze_ast_summary(target: Path, mutation_hints: bool = False) -> dict[str, Any]:
+def analyze_ast_summary(target: Path, mutation_hints: bool = False, decorator_audit: bool = False) -> dict[str, Any]:
     root, py_files, warnings = iter_python_files(target)
     totals = Counter({
         "files": 0,
@@ -604,6 +604,20 @@ def analyze_ast_summary(target: Path, mutation_hints: bool = False) -> dict[str,
                 "kind": eff["kind"],
                 "detail": eff["detail"],
             })
+
+        if decorator_audit:
+            for node in ast.walk(parsed.tree):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                for dec in node.decorator_list:
+                    if isinstance(dec, ast.Call):
+                        name = ast.unparse(dec.func) if hasattr(ast, "unparse") else type(dec.func).__name__
+                        flags.append({
+                            "file": parsed.rel_path,
+                            "line": dec.lineno,
+                            "kind": "decorator-side-effect",
+                            "detail": f"decorator {name}(...) evaluated at import time on {node.name}",
+                        })
 
         if mutation_hints:
             for node in ast.walk(parsed.tree):
@@ -1642,6 +1656,7 @@ def analyze_git_forensics(
     blob_risk: bool = False,
     blob_threshold: int = 100000,
     decay: bool = False,
+    pairing: bool = False,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
@@ -2026,6 +2041,18 @@ def analyze_git_forensics(
         decay_rows.sort(key=lambda d: (-d["decay_score"], d["file"]))
         result["file_decay"] = decay_rows[:top]
 
+    if pairing and not result.get("empty_repo"):
+        pair_counter: Counter[tuple[str, str]] = Counter()
+        for r in file_stats.values():
+            authors = sorted(r["authors"])
+            for i, a in enumerate(authors):
+                for b in authors[i + 1:]:
+                    pair_counter[(a, b)] += 1
+        result["author_pairing"] = [
+            {"author_a": a, "author_b": b, "shared_files": count}
+            for (a, b), count in sorted(pair_counter.items(), key=lambda x: (-x[1], x[0]))
+        ][:top]
+
     return result
 
 
@@ -2107,6 +2134,10 @@ def format_git_forensics(data: dict[str, Any]) -> str:
             lines.append(
                 f"  - {d['file']}: decay={d['decay_score']} age={d['age_days']}d churn={d['total_churn']}"
             )
+    if data.get("author_pairing") is not None:
+        lines.append("Author pairing (shared files):")
+        for p in data["author_pairing"][:10]:
+            lines.append(f"  - {p['author_a']} + {p['author_b']}: {p['shared_files']} shared files")
     return "\n".join(lines)
 
 
@@ -3130,6 +3161,31 @@ def _analyze_error_triage_single(junit_path: Path, top: int = 10) -> dict[str, A
     }
 
 
+_ENV_FINGERPRINT_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("python-version", r"python\s*3\.\d+|python version|syntaxerror.*3\.\d+"),
+    ("missing-module", r"no module named|modulenotfounderror|importerror"),
+    ("os-path", r"filenotfounderror|permissionerror|c:\\|/usr/|no such file or directory"),
+    ("locale-tz", r"locale|timezone|tzinfo|unicodedecodeerror|codec can't decode"),
+)
+
+
+def _env_fingerprints(root_causes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for label, pattern in _ENV_FINGERPRINT_PATTERNS:
+        hits = [
+            rc for rc in root_causes
+            if re.search(pattern, str(rc.get("sample_message", "")), flags=re.IGNORECASE)
+        ]
+        if hits:
+            out.append({
+                "hint": label,
+                "count": sum(h["count"] for h in hits),
+                "sample": hits[0]["sample_message"][:200],
+            })
+    out.sort(key=lambda h: (-h["count"], h["hint"]))
+    return out
+
+
 def _failure_timeline(path: Path) -> list[dict[str, Any]]:
     """Bucket failure timestamps by minute from JUnit XML or pytest logs."""
     buckets: Counter[str] = Counter()
@@ -3167,6 +3223,7 @@ def analyze_error_triage(
     """Triage a report, optionally comparing root-cause counts and correlating coverage."""
     data = _analyze_error_triage_single(junit_path, top=top)
     data["failure_timeline"] = _failure_timeline(junit_path)
+    data["env_fingerprints"] = _env_fingerprints(data.get("all_root_causes", []))
     if coverage_path is not None and coverage_path.exists():
         cov_hints: list[dict[str, Any]] = []
         try:
@@ -3329,6 +3386,10 @@ def format_error_triage(data: dict[str, Any]) -> str:
         lines.append("Failure-burst timeline (per minute):")
         for t in data["failure_timeline"][:15]:
             lines.append(f"  - {t['minute']}: {t['failures']} failures")
+    if data.get("env_fingerprints"):
+        lines.append("Environment fingerprint hints:")
+        for h in data["env_fingerprints"]:
+            lines.append(f"  - {h['hint']} ({h['count']}x): {h['sample']}")
     return "\n".join(lines)
 
 
@@ -4338,6 +4399,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ast = sub.add_parser("ast-summary", parents=[sub_common], help="Summarize Python AST counts, symbols, and risky constructs.")
     p_ast.add_argument("path", help="Python file or directory to scan.")
     p_ast.add_argument("--mutation-hints", action="store_true", help="Flag comparisons/boolean ops as mutation-test candidates.")
+    p_ast.add_argument("--decorator-audit", action="store_true", help="Flag decorators evaluated at import time.")
 
     p_cmp = sub.add_parser("complexity", parents=[sub_common], help="Rank functions by cyclomatic-ish AST complexity.")
     p_cmp.add_argument("path", help="Python file or directory to scan.")
@@ -4366,6 +4428,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_git.add_argument("--blob-risk", action="store_true", help="Flag large historical blobs by tracked path.")
     p_git.add_argument("--blob-threshold", type=int, default=100000, help="Blob-risk byte threshold (default: 100000).")
     p_git.add_argument("--decay", action="store_true", help="Score file-age decay risk (older + low churn).")
+    p_git.add_argument("--pairing", action="store_true", help="Report author pairs sharing files.")
 
     p_bis = sub.add_parser("bisect-plan", parents=[sub_common], help="Print a safe git bisect runbook with Python test templates.")
     p_bis.add_argument("good", help="Known-good revision.")
@@ -4445,7 +4508,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if cmd == "ast-summary":
             target = Path(args.path)
-            payload = analyze_ast_summary(target, mutation_hints=args.mutation_hints)
+            payload = analyze_ast_summary(
+                target,
+                mutation_hints=args.mutation_hints,
+                decorator_audit=args.decorator_audit,
+            )
             _emit_result(args, payload, format_ast_summary, Path(args.repo) if args.repo else target)
             return 0
 
@@ -4488,6 +4555,7 @@ def main(argv: list[str] | None = None) -> int:
                 blob_risk=args.blob_risk,
                 blob_threshold=args.blob_threshold,
                 decay=args.decay,
+                pairing=args.pairing,
             )
             _emit_result(args, payload, format_git_forensics, repo)
             return 0
