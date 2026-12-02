@@ -1,0 +1,408 @@
+"""Offline tests for tools/debugkit.py.
+
+Pure Python stdlib tests using tmp_path fixtures. Run via pytest in the offline
+Linux VM, or directly via ``python tests/test_debugkit.py`` when pytest is absent.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS_DIR = ROOT / "tools"
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import debugkit  # noqa: E402
+
+try:
+    import pytest
+
+    pytestmark = [pytest.mark.offline]
+except ImportError:  # pragma: no cover - local stdlib fallback runner
+    pytest = None
+
+
+def _run_cli(argv: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "debugkit.py"), *argv],
+        cwd=str(cwd or ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+
+def _init_git_repo(repo: Path) -> None:
+    debugkit.run_git(repo, "init", check=True)
+    debugkit.run_git(repo, "config", "user.name", "Test User", check=True)
+    debugkit.run_git(repo, "config", "user.email", "test@local.invalid", check=True)
+
+
+def test_ast_summary_counts_flags_and_syntax_errors(tmp_path: Path):
+    good = tmp_path / "sample.py"
+    good.write_text(
+        "# -*- coding: utf-8 -*-\n"
+        "import json\n"
+        "import pickle\n"
+        "import subprocess\n\n"
+        "TOP_CONST = 99\n\n"
+        "class Widget:\n"
+        "    def run(self, items):\n"
+        "        for item in items:\n"
+        "            try:\n"
+        "                assert item is not None\n"
+        "            except ValueError:\n"
+        "                pass\n\n"
+        "async def async_task():\n"
+        "    eval('1 + 1')\n"
+        "    exec('x = 1')\n",
+        encoding="utf-8",
+    )
+    bad = tmp_path / "broken.py"
+    bad.write_text("def broken(:\n    pass\n", encoding="utf-8")
+    weird = tmp_path / "latin.py"
+    weird.write_bytes(b"# comment \xff\xfe\nx = 1\n")
+
+    proc = _run_cli(["ast-summary", str(tmp_path), "--format", "text"])
+    assert proc.returncode == 0, proc.stderr
+    assert "AST Summary:" in proc.stdout
+    assert "Flagged constructs:" in proc.stdout
+    assert "[assert]" in proc.stdout
+    assert "[eval]" in proc.stdout
+    assert "[exec]" in proc.stdout
+    assert "[pickle]" in proc.stdout
+    assert "[subprocess]" in proc.stdout
+    assert "broken.py" in proc.stdout
+
+    jproc = _run_cli(["ast-summary", str(tmp_path), "--format", "json"])
+    assert jproc.returncode == 0
+    payload = json.loads(jproc.stdout)
+    assert payload["totals"]["functions"] == 2
+    assert payload["totals"]["async_functions"] == 1
+    assert payload["totals"]["classes"] == 1
+    assert payload["totals"]["loops"] == 1
+    assert payload["totals"]["excepts"] == 1
+    assert payload["totals"]["error_files"] == 1
+    assert set(payload["flag_counts"]) >= {"assert", "eval", "exec", "pickle", "subprocess"}
+
+
+def test_complexity_ranking_and_determinism(tmp_path: Path):
+    mod = tmp_path / "mod.py"
+    mod.write_text(
+        "def simple():\n"
+        "    return 1\n\n"
+        "def branchy(a, b, items):\n"
+        "    if a and b:\n"
+        "        for x in items:\n"
+        "            if x > 0:\n"
+        "                while x > 1:\n"
+        "                    x -= 1\n"
+        "    try:\n"
+        "        return [i for i in items if i % 2 == 0]\n"
+        "    except Exception:\n"
+        "        return []\n",
+        encoding="utf-8",
+    )
+    r1 = _run_cli(["complexity", str(tmp_path), "--threshold", "5", "--format", "json"])
+    r2 = _run_cli(["complexity", str(tmp_path), "--threshold", "5", "--format", "json"])
+    assert r1.returncode == 0
+    assert r1.stdout == r2.stdout
+    data = json.loads(r1.stdout)
+    assert data["ranked"][0]["qualname"] == "branchy"
+    assert data["ranked"][0]["complexity"] >= 7
+    assert data["ranked"][1]["qualname"] == "simple"
+    assert data["ranked"][1]["complexity"] == 1
+
+    txt = _run_cli(["complexity", str(tmp_path), "--threshold", "5"])
+    assert txt.returncode == 0
+    assert "[HIGH]" in txt.stdout
+    assert "branchy" in txt.stdout
+
+
+def test_imports_graph_cycles_and_classification(tmp_path: Path):
+    pkg = tmp_path / "mypkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "a.py").write_text(
+        "import json\nimport pathlib\nimport nonexistent_ext_pkg\nfrom . import b\n",
+        encoding="utf-8",
+    )
+    (pkg / "b.py").write_text(
+        "from mypkg import a\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["imports", str(pkg), "--format", "text"])
+    assert proc.returncode == 0
+    assert "Cycles detected:" in proc.stdout
+    assert "nonexistent_ext_pkg" in proc.stdout
+    assert "json" in proc.stdout
+
+    jproc = _run_cli(["imports", str(pkg), "--format", "json"])
+    data = json.loads(jproc.stdout)
+    assert data["cycles"], "expected cycle between mypkg.a and mypkg.b"
+    assert "json" in data["stdlib"]
+    assert "pathlib" in data["stdlib"]
+    assert "nonexistent_ext_pkg" in data["external"]
+
+
+def test_deadcode_heuristic_and_limits(tmp_path: Path):
+    (tmp_path / "code.py").write_text(
+        "__all__ = ['exported_fn']\n\n"
+        "def exported_fn():\n"
+        "    return 1\n\n"
+        "def used_fn():\n"
+        "    return 2\n\n"
+        "def orphan_fn():\n"
+        "    return 3\n\n"
+        "class OrphanClass:\n"
+        "    pass\n\n"
+        "def caller():\n"
+        "    return used_fn()\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["deadcode", str(tmp_path), "--format", "text"])
+    assert proc.returncode == 0
+    assert "orphan_fn" in proc.stdout
+    assert "OrphanClass" in proc.stdout
+    assert "Heuristic limits:" in proc.stdout
+
+    jproc = _run_cli(["deadcode", str(tmp_path), "--format", "json"])
+    data = json.loads(jproc.stdout)
+    names = {u["name"] for u in data["unreferenced"]}
+    assert "orphan_fn" in names
+    assert "OrphanClass" in names
+    assert "used_fn" not in names
+    assert "exported_fn" not in names
+
+
+def test_git_forensics_empty_and_populated_repo(tmp_path: Path):
+    empty_repo = tmp_path / "empty"
+    empty_repo.mkdir()
+    _init_git_repo(empty_repo)
+    empty_proc = _run_cli(["git-forensics", "--repo", str(empty_repo)])
+    assert empty_proc.returncode == 0
+    assert "Empty repository" in empty_proc.stdout
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    f1 = repo / "app.py"
+    f1.write_text("print('v1')\n", encoding="utf-8")
+    blob = repo / "big.bin"
+    blob.write_bytes(b"X" * 4096)
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: add app and asset", check=True)
+
+    f1.write_text("print('v1')\nprint('v2')\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", "app.py", check=True)
+    debugkit.run_git(repo, "commit", "-m", "wip", check=True)
+
+    proc = _run_cli(["git-forensics", "--repo", str(repo), "--write-ops"])
+    assert proc.returncode == 0
+    assert "Bus factor (50% commits): 1" in proc.stdout
+    assert "app.py" in proc.stdout
+    assert "wip_or_placeholder" in proc.stdout
+    assert "big.bin" in proc.stdout
+
+    ops_json = repo / ".git" / "cola-ops" / "git-forensics.json"
+    assert ops_json.exists()
+    data = json.loads(ops_json.read_text(encoding="utf-8"))
+    assert data["commits_analyzed"] == 2
+    assert data["large_blobs"][0]["bytes"] >= 4096
+
+
+def test_bisect_plan_does_not_execute_bisect(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "m.py").write_text("x = 1\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "init good commit", check=True)
+    debugkit.run_git(repo, "tag", "good-tag", check=True)
+    (repo / "m.py").write_text("x = 2\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "second commit", check=True)
+
+    proc = _run_cli(["bisect-plan", "good-tag", "HEAD", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["executed"] is False
+    assert data["commits_in_range"] == 1
+    assert any("bisect start" in c for c in data["commands"])
+    assert any("bisect run" in c for c in data["commands"])
+    assert not (repo / ".git" / "BISECT_LOG").exists()
+
+
+def test_trace_parse_all_three_formats_and_errors(tmp_path: Path):
+    git_trace = tmp_path / "git.log"
+    git_trace.write_text(
+        "10:00:00.100000 git.c:10 trace: built-in: git diff\n"
+        "10:00:00.200000 run-command.c:20 trace: run_command: git-index-pack\n",
+        encoding="utf-8",
+    )
+    p1 = _run_cli(["trace-parse", str(git_trace)])
+    assert p1.returncode == 0
+    assert "git-trace" in p1.stdout
+    assert "built-in: git diff" in p1.stdout
+
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        '<testsuite name="s" tests="2" failures="1" errors="0" skipped="0" time="1.2">\n'
+        '  <testcase classname="t" name="test_fast" time="0.2" />\n'
+        '  <testcase classname="t" name="test_slow" time="1.0">\n'
+        '    <failure type="AssertionError" message="bad value">details</failure>\n'
+        '  </testcase>\n'
+        '</testsuite>\n',
+        encoding="utf-8",
+    )
+    p2 = _run_cli(["trace-parse", str(junit)])
+    assert p2.returncode == 0
+    assert "junit-xml" in p2.stdout
+    assert "test_slow" in p2.stdout
+
+    pw_zip = tmp_path / "pw-trace.zip"
+    with zipfile.ZipFile(pw_zip, "w") as zf:
+        zf.writestr(
+            "trace.trace",
+            json.dumps({"type": "action", "method": "locator.click"}) + "\n",
+        )
+        zf.writestr(
+            "0-trace.network",
+            json.dumps({"type": "resource-snapshot", "snapshot": {"request": {"url": "https://blocked.example/api"}}}) + "\n",
+        )
+        zf.writestr("resources/page.png", b"PNG")
+
+    p3 = _run_cli(["trace-parse", str(pw_zip)])
+    assert p3.returncode == 0
+    assert "playwright-zip" in p3.stdout
+    assert "locator.click" in p3.stdout
+    assert "blocked.example" in p3.stdout
+
+    missing = _run_cli(["trace-parse", str(tmp_path / "does-not-exist.zip")])
+    assert missing.returncode == 2
+
+
+def test_error_triage_grouping_and_slowest(tmp_path: Path):
+    junit = tmp_path / "results.xml"
+    junit.write_text(
+        '<testsuites>\n'
+        '  <testsuite name="suite1" tests="4" failures="3" errors="1" time="5.5">\n'
+        '    <testcase classname="tests.e2e" name="test_one" time="0.1">\n'
+        '      <failure type="TimeoutError" message="Timeout 5000ms exceeded at 0x10ab">tb</failure>\n'
+        '    </testcase>\n'
+        '    <testcase classname="tests.e2e" name="test_two" time="3.2">\n'
+        '      <failure type="TimeoutError" message="Timeout 3000ms exceeded at 0xff12">tb</failure>\n'
+        '    </testcase>\n'
+        '    <testcase classname="tests.e2e" name="test_three" time="1.2">\n'
+        '      <error type="ConnectionRefusedError" message="Port 4173 closed">tb</error>\n'
+        '    </testcase>\n'
+        '    <testcase classname="tests.e2e" name="test_pass" time="1.0" />\n'
+        '  </testsuite>\n'
+        '</testsuites>\n',
+        encoding="utf-8",
+    )
+    proc = _run_cli(["error-triage", str(junit), "--format", "text"])
+    assert proc.returncode == 0
+    assert "(2x) [TimeoutError]" in proc.stdout
+    assert "tests.e2e::test_two" in proc.stdout
+
+    jproc = _run_cli(["error-triage", str(junit), "--format", "json"])
+    data = json.loads(jproc.stdout)
+    assert data["root_causes"][0]["count"] == 2
+    assert data["slowest_tests"][0]["test"] == "tests.e2e::test_two"
+
+
+def test_diff_impact_maps_changed_symbols_to_tests(tmp_path: Path):
+    repo = tmp_path / "proj"
+    (repo / "src").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    _init_git_repo(repo)
+
+    (repo / "src" / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (repo / "src" / "orphan.py").write_text("def untouched_fn():\n    return 0\n", encoding="utf-8")
+    (repo / "tests" / "test_calc.py").write_text(
+        "from src.calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n",
+        encoding="utf-8",
+    )
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial calc", check=True)
+    debugkit.run_git(repo, "tag", "base-ref", check=True)
+
+    (repo / "src" / "calc.py").write_text(
+        "def add(a, b):\n    return a + b + 0\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "orphan.py").write_text(
+        "def untouched_fn():\n    return 1\n",
+        encoding="utf-8",
+    )
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "fix: update calc and orphan", check=True)
+
+    proc = _run_cli(["diff-impact", "base-ref", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert "src/calc.py" in data["changed_files"]
+    assert "src/orphan.py" in data["unmapped_changed"]
+    assert data["impacted_tests"][0]["test_file"] == "tests/test_calc.py"
+    assert "add" in data["impacted_tests"][0]["matched_symbols"]
+    assert "test_add" in data["impacted_tests"][0]["matched_test_functions"]
+
+
+def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
+    (tmp_path / "cfg.py").write_text(
+        "GOOD = 'http://127.0.0.1:4173'\n"
+        "BAD = 'https://remote.invalid/data'\n",
+        encoding="utf-8",
+    )
+    off = _run_cli(["offline-audit", str(tmp_path), "--format", "json"])
+    assert off.returncode == 0
+    off_data = json.loads(off.stdout)
+    assert "remote.invalid" in off_data["non_loopback_hosts"]
+    assert "127.0.0.1" not in off_data["non_loopback_hosts"]
+
+    env_p = _run_cli(["env-diag", "--repo", str(ROOT)])
+    assert env_p.returncode == 0
+    assert "Env Diagnostics:" in env_p.stdout
+    assert "cola-ops" in env_p.stdout
+
+    st = _run_cli(["selftest"])
+    assert st.returncode == 0, st.stdout + st.stderr
+    assert "0 FAIL" in st.stdout
+
+
+def _run_standalone() -> int:
+    """Fallback test runner when pytest is not installed in local Python."""
+    tests = [
+        test_ast_summary_counts_flags_and_syntax_errors,
+        test_complexity_ranking_and_determinism,
+        test_imports_graph_cycles_and_classification,
+        test_deadcode_heuristic_and_limits,
+        test_git_forensics_empty_and_populated_repo,
+        test_bisect_plan_does_not_execute_bisect,
+        test_trace_parse_all_three_formats_and_errors,
+        test_error_triage_grouping_and_slowest,
+        test_diff_impact_maps_changed_symbols_to_tests,
+        test_offline_audit_and_env_diag_and_selftest,
+    ]
+    failed = 0
+    for fn in tests:
+        with tempfile.TemporaryDirectory(prefix="test-debugkit-") as td:
+            try:
+                fn(Path(td))
+                print(f"[PASS] {fn.__name__}")
+            except Exception as exc:
+                failed += 1
+                print(f"[FAIL] {fn.__name__}: {type(exc).__name__}: {exc}")
+    print(f"Summary: {len(tests) - failed}/{len(tests)} passed, {failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_run_standalone())
