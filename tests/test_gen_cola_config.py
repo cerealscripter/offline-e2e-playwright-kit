@@ -664,6 +664,38 @@ def test_verify_all_default_hard_gate_still_fails_on_missing(tmp_path: Path) -> 
     assert "emitted  FAIL" in proc.stdout
 
 
+def test_verify_all_dry_run_plans_without_writes(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--verify-all", "--report-dir", str(report_dir), "--dry-run", "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["dry_run"] is True
+    assert payload["ok"] is True
+    assert "cola-emitted-snapshot.json" in payload["artifacts"]
+    assert "SHA256SUMS.txt" in payload["artifacts"]
+    assert len(payload["steps"]) >= 2
+    assert not report_dir.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_verify_all_dry_run_human_output_and_flexible_plan(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--verify-all", "--report-dir", str(report_dir),
+         "--summary-strict", "--allow-missing-snapshot", "--dry-run"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.returncode == 0
+    assert "verify-all dry-run" in proc.stdout
+    assert "cola-verify.json" in proc.stdout
+    assert "cola-emitted-snapshot.json" not in proc.stdout
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_verify_all_gate_fresh_repo(tmp_path: Path) -> None:
     report_dir = tmp_path / "artifacts"
     proc = subprocess.run(

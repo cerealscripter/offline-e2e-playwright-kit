@@ -1520,7 +1520,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--strict", action="store_true", help="Verify every cmd subcommand exists in target tool parser")
     ap.add_argument("--install", action="store_true", help="Add output file to global git include.path (dry-run unless --apply)")
     ap.add_argument("--uninstall", action="store_true", help="Remove output file from global git include.path (dry-run unless --apply)")
-    ap.add_argument("--dry-run", action="store_true", help="Preview --install/--uninstall without mutating git config (default)")
+    ap.add_argument("--dry-run", action="store_true", help="Preview --install/--uninstall (default) or plan --verify-all artifacts without writing")
     ap.add_argument("--apply", action="store_true", help="Actually mutate git config for --install/--uninstall")
     ap.add_argument("--global-config-file", type=Path, default=None, help="Override target gitconfig file for --install/--uninstall")
     ap.add_argument("--emit-manifest", type=Path, default=None, help="Write deterministic JSON snapshot of resolved tools and exit")
@@ -1580,7 +1580,41 @@ def main(argv: list[str] | None = None) -> int:
             not args.require_all
             and (args.summary_strict or args.allow_missing_snapshot or args.allow_missing_modules)
         )
-        if not (relaxed and args.allow_missing_snapshot):
+        emit_planned = not (relaxed and args.allow_missing_snapshot)
+        artifacts = [
+            *(["cola-emitted-snapshot.json"] if emit_planned else []),
+            "cola-manifest-snapshot.json",
+            "cola-verify.json",
+            "cola-prompts.json",
+            "cola-drift.json",
+            "cola-modules.json",
+            "SHA256SUMS.txt",
+        ]
+        steps = [
+            *(["emit-manifest -> cola-emitted-snapshot.json"] if emit_planned else []),
+            "bootstrap-reports (verify+strict, prompts, drift, modules, checksum)",
+            "report-summary (--require-all)" if not relaxed else "report-summary (--summary-strict + opt-outs)",
+        ]
+        if args.dry_run:
+            plan = {
+                "dry_run": True,
+                "verify_all": True,
+                "ok": True,
+                "report_dir": str(all_dir),
+                "steps": steps,
+                "artifacts": artifacts,
+            }
+            if args.json:
+                print(json.dumps(plan, indent=2))
+            else:
+                print(f"[gen-cola-config] verify-all dry-run ({all_dir})")
+                for step in steps:
+                    print("  step: " + step)
+                for name in artifacts:
+                    print("  artifact: " + name)
+            return 0
+
+        if emit_planned:
             write_manifest_snapshot(all_dir / "cola-emitted-snapshot.json", all_specs)
         boot = bootstrap_reports(
             all_dir,
