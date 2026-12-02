@@ -1576,7 +1576,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify_all:
         all_specs = load_manifest(args.manifest) if args.manifest else default_manifest()
         all_dir = args.report_dir
-        write_manifest_snapshot(all_dir / "cola-emitted-snapshot.json", all_specs)
+        relaxed = bool(
+            not args.require_all
+            and (args.summary_strict or args.allow_missing_snapshot or args.allow_missing_modules)
+        )
+        if not (relaxed and args.allow_missing_snapshot):
+            write_manifest_snapshot(all_dir / "cola-emitted-snapshot.json", all_specs)
         boot = bootstrap_reports(
             all_dir,
             all_specs,
@@ -1591,12 +1596,13 @@ def main(argv: list[str] | None = None) -> int:
         summary = summarize_reports(
             all_dir,
             strict_optional=True,
-            allow_missing_snapshot=False,
-            allow_missing_modules=False,
+            allow_missing_snapshot=relaxed and args.allow_missing_snapshot,
+            allow_missing_modules=relaxed and args.allow_missing_modules,
         )
         combined = {
             "ok": bool(boot["ok"]) and bool(summary["ok"]),
             "verify_all": True,
+            "relaxed": relaxed,
             "report_dir": str(all_dir),
             "bootstrap": boot,
             "summary": summary,

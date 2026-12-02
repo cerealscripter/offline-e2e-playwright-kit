@@ -106,7 +106,7 @@ Runs the whole bootstrap audit set (strict verify, prompts, drift, module regist
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-all --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json
 ```
 
-Use `--manifest`, `--output`, `--python-path`, or `--portable-token` with it to gate a custom config. Unlike the split CI chains, this single call always uses maximum rigor.
+Use `--manifest`, `--output`, `--python-path`, or `--portable-token` with it to gate a custom config. By default `--verify-all` uses maximum rigor (`--require-all` semantics). Passing `--summary-strict` or any `--allow-missing-*` flag switches it to flexible mode: those flags override the default require-all behavior, while an explicit `--require-all` wins over them. In flexible mode `--allow-missing-snapshot` also skips emitting the optional snapshot.
 
 ### Combined human-readable audit view (`--report-summary`)
 

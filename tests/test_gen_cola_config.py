@@ -621,6 +621,49 @@ def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
     assert summary.stdout.count("PASS") == 6
 
 
+def test_verify_all_flexible_allows_missing_snapshot(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--verify-all", "--report-dir", str(report_dir),
+         "--summary-strict", "--allow-missing-snapshot", "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    assert payload["relaxed"] is True
+    assert not (report_dir / "cola-emitted-snapshot.json").exists()
+    emitted = payload["summary"]["checks"]["emitted"]
+    assert emitted["ok"] is True
+    assert emitted["detail"] == "missing (allowed)"
+
+
+def test_verify_all_default_hard_gate_still_fails_on_missing(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--verify-all", "--report-dir", str(report_dir),
+         "--summary-strict", "--allow-missing-snapshot"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert not (report_dir / "cola-emitted-snapshot.json").exists()
+    hard = gcg.summarize_reports(
+        report_dir,
+        strict_optional=True,
+        allow_missing_snapshot=False,
+        allow_missing_modules=False,
+    )
+    assert hard["ok"] is False
+    assert hard["checks"]["emitted"]["ok"] is False
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--require-all", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "emitted  FAIL" in proc.stdout
+
+
 def test_verify_all_gate_fresh_repo(tmp_path: Path) -> None:
     report_dir = tmp_path / "artifacts"
     proc = subprocess.run(
