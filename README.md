@@ -6,7 +6,7 @@
 [![Framework](https://img.shields.io/badge/E2E-Playwright%20%2B%20pytest-2ead33.svg)](pyproject.toml)
 [![Git Cola](https://img.shields.io/badge/Git%20Cola-guitool%20actions-f05032.svg)](docs/GIT-COLA-AUTOMATION.md)
 [![CI](https://img.shields.io/badge/CI-offline%20template-64748b.svg)](.github/workflows/offline-e2e.yml)
-[![Awesome Sources](https://img.shields.io/badge/awesome-sources%20(112)-8b5cf6.svg)](docs/AWESOME-SOURCES.md)
+[![Awesome Sources](https://img.shields.io/badge/awesome-sources%20(120)-8b5cf6.svg)](docs/AWESOME-SOURCES.md)
 
 **Airgapped, Python-only Playwright + pytest E2E testing, codebase forensics, and Git Cola automation kit for Chrome for Testing — zero outbound network at runtime.**
 
@@ -23,7 +23,7 @@
 - [Git Cola Integration](#git-cola-integration)
 - [3-Layer Offline Isolation](#3-layer-offline-isolation)
 - [Environment Variables & CLI Reference](#environment-variables--cli-reference)
-- [Awesome Sources](#awesome-sources) *(112 curated, categorized, licensed references)*
+- [Awesome Sources](#awesome-sources) *(120 curated, categorized, licensed references)*
 - [CI Status Note](#ci-status-note)
 - [Verification Status](#verification-status)
 - [Repo Maturity Roadmap](#repo-maturity-roadmap)
@@ -87,7 +87,7 @@ playwright-offline-e2e/
 ├── Dockerfile                       # Low-footprint offline image (staged wheels + Chrome for Testing)
 ├── Makefile                         # Optional host convenience targets (VM runtime remains Python-only)
 ├── cola-e2e.gitconfig               # Git Cola custom actions (Actions > E2E > ...)
-├── cola-tools.gitconfig             # Auto-generated 46 Git Cola actions (Actions > Debug > ...)
+├── cola-tools.gitconfig             # Auto-generated 48 Git Cola actions (Actions > Debug > ...)
 ├── scripts/
 │   └── setup_offline.sh             # Airgapped VM venv + wheel install + audit bootstrap
 ├── tools/
@@ -102,13 +102,13 @@ playwright-offline-e2e/
 │   └── test_gen_cola_config.py      # Quoting, shortcut-collision & git-config verification tests
 ├── docs/
 │   ├── DEBUGGING-PLAYBOOK.md        # 12-phase runbook + 5-recipe Debugging Cookbook
-│   ├── AWESOME-SOURCES.md           # 112 curated, categorized, licensed references & specs
+│   ├── AWESOME-SOURCES.md           # 120 curated, categorized, licensed references & specs
 │   ├── GIT-COLA-AUTOMATION.md       # Canonical Git Cola guitool setup, quoting rules & Playwright/Puppeteer guide
-│   ├── GIT-COLA-AUTO.md             # Auto-generated 46-action Debug/* Git Cola guide
+│   ├── GIT-COLA-AUTO.md             # Auto-generated 48-action Debug/* Git Cola guide
 │   ├── SCOUT-FINDINGS.md            # Repo audit, 30 citable tools, Git Cola sh -c/DIRNAME findings & P0/P1/P2 plan
-│   └── VERIFY-REPORT.md             # Independent verification: 27 files compile, 46 actions valid, 2 env-blocked
+│   └── VERIFY-REPORT.md             # Independent verification: 27 files compile, 48 actions valid, 2 env-blocked
 ├── mega-guide/
-│   ├── MASTER.md                    # 50-chapter offline E2E, analysis & migration reference
+│   ├── MASTER.md                    # Offline E2E, analysis & migration reference (TOC 50 chapters; 1-9 written, rest outlined)
 │   ├── SETUP.xlsx                   # Pure-stdlib generated multi-sheet configuration workbook
 │   ├── tools/
 │   │   ├── build_xlsx.py            # Zero-dependency OOXML XLSX writer
@@ -251,12 +251,12 @@ Independent verification ([docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md)) and bu
 | Check | Command / Target | Observed Result | Source |
 | --- | --- | --- | --- |
 | **Python Compile Gate** | `python -m py_compile` (all `.py`) | `27/27` files compile (`FAILS=0`) | [docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md), [pyproject.toml](pyproject.toml) |
-| **DebugKit CLI & Tests** | `tools/debugkit.py selftest` + `tests/test_debugkit.py` | `14/14` selftest + `10/10` unit tests PASS | [tools/debugkit.py](tools/debugkit.py), [tests/test_debugkit.py](tests/test_debugkit.py) |
+| **DebugKit CLI & Tests** | `tools/debugkit.py selftest` + `tests/test_debugkit.py` | `23/23` selftest + `23/23` unit tests PASS | [tools/debugkit.py](tools/debugkit.py), [tests/test_debugkit.py](tests/test_debugkit.py) |
 | **Git Cola E2E Config** | `git config --file cola-e2e.gitconfig --list` | `23` keys, `9` `cmd` valid, `0` forbidden shell tokens | [cola-e2e.gitconfig](cola-e2e.gitconfig), [tools/cola_bridge.py](tools/cola_bridge.py) |
-| **Git Cola Debug Config** | `gen_cola_config.py --verify-only` + `test_gen_cola_config.py` | `46/46` actions valid, `159` keys, `0` dup shortcuts, `8/8` tests PASS | [cola-tools.gitconfig](cola-tools.gitconfig), [tools/gen_cola_config.py](tools/gen_cola_config.py), [tests/test_gen_cola_config.py](tests/test_gen_cola_config.py) |
+| **Git Cola Debug Config** | `gen_cola_config.py --verify-only` + `test_gen_cola_config.py` | `48/48` actions valid, `165` keys, `0` dup shortcuts, `31/31` tests PASS | [cola-tools.gitconfig](cola-tools.gitconfig), [tools/gen_cola_config.py](tools/gen_cola_config.py), [tests/test_gen_cola_config.py](tests/test_gen_cola_config.py) |
 | **Subcommand Cross-Check** | `debugkit.build_parser()` vs `cola-tools.gitconfig` | `37/37` debugkit + `9/9` bridge subcommands verified | [docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md#check-table) |
 | **XLSX & Bundle Integrity** | `zipfile.testzip()` + `SHA256SUMS.txt` | `SETUP.xlsx` (`8` sheets) & `bundle.zip` (`13` entries) clean; `9/9` SHA-256 match | [mega-guide/SETUP.xlsx](mega-guide/SETUP.xlsx), [mega-guide/dist/SHA256SUMS.txt](mega-guide/dist/SHA256SUMS.txt), [mega-guide/dist/manifest.json](mega-guide/dist/manifest.json), [mega-guide/dist/bundle.zip](mega-guide/dist/bundle.zip) |
-| **AST Test Inventory** | `ast.parse` fallback across `test_*.py` | `18` test files, `62` test functions, `0` duplicate names | [mega-guide/tests/test_offline_guard_snippets.py](mega-guide/tests/test_offline_guard_snippets.py), [mega-guide/tests/test_cdp_snippets.py](mega-guide/tests/test_cdp_snippets.py), [mega-guide/tests/test_gitcola_snippets.py](mega-guide/tests/test_gitcola_snippets.py) |
+| **AST Test Inventory** | `ast.parse` fallback across `test_*.py` | `18` test files, `96` test functions, `0` duplicate names | [mega-guide/tests/test_offline_guard_snippets.py](mega-guide/tests/test_offline_guard_snippets.py), [mega-guide/tests/test_cdp_snippets.py](mega-guide/tests/test_cdp_snippets.py), [mega-guide/tests/test_gitcola_snippets.py](mega-guide/tests/test_gitcola_snippets.py) |
 | **Pytest Collection (`3a`, `3b`)** | `pytest --collect-only -q` (root & `mega-guide/tests`) | `2` env-blocked (`No module named pytest` on host) — run inside VM after wheel install | [docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md#residual-risks), [scripts/setup_offline.sh](scripts/setup_offline.sh) |
 
 > **Regenerating verification evidence:** Install staged wheels in the target VM (`bash scripts/setup_offline.sh`), run `python3 tools/debugkit.py selftest`, `python3 -m pytest --collect-only -q`, and `python3 tools/e2e_audit.py --base HEAD~1 --base-url http://127.0.0.1:4173` to refresh `artifacts/e2e-audit.json` and update [docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md).
@@ -272,7 +272,7 @@ Independent verification ([docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md)) and bu
 | **P0** | Done | Repo structure, route inventory, ARIA, zero-WAN & offline scans | [tests/test_repo_scan.py](tests/test_repo_scan.py) |
 | **P0** | Done | Changed-code diff impact tests & combined JSON/JUnit audit driver | [tests/test_code_changes.py](tests/test_code_changes.py), [tools/e2e_audit.py](tools/e2e_audit.py) |
 | **P0** | Done | Git Cola `Actions > E2E` bridge & 9-action config pack | [tools/cola_bridge.py](tools/cola_bridge.py), [cola-e2e.gitconfig](cola-e2e.gitconfig), [docs/GIT-COLA-AUTOMATION.md](docs/GIT-COLA-AUTOMATION.md) |
-| **P0** | Done | 50-ch Mega Guide, pure-stdlib OOXML `SETUP.xlsx` & `dist/` pipeline | [mega-guide/MASTER.md](mega-guide/MASTER.md), [mega-guide/dist/MASTER.md](mega-guide/dist/MASTER.md), [mega-guide/tools/build_xlsx.py](mega-guide/tools/build_xlsx.py), [mega-guide/tools/pipeline.py](mega-guide/tools/pipeline.py) |
+| **P0** | In progress | Mega Guide (9/50 chapters written, 41 outlined), pure-stdlib OOXML `SETUP.xlsx` & `dist/` pipeline | [mega-guide/MASTER.md](mega-guide/MASTER.md), [mega-guide/dist/MASTER.md](mega-guide/dist/MASTER.md), [mega-guide/tools/build_xlsx.py](mega-guide/tools/build_xlsx.py), [mega-guide/tools/pipeline.py](mega-guide/tools/pipeline.py) |
 | **P0** | Done | Awesome README hub, 112 sources, 12-phase playbook, templates, `Makefile` | [docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md), [docs/DEBUGGING-PLAYBOOK.md](docs/DEBUGGING-PLAYBOOK.md), [Makefile](Makefile) |
 | **P0** | Done | Pure-stdlib AST/complexity/imports/deadcode/forensics CLI + tests | [tools/debugkit.py](tools/debugkit.py), [tests/test_debugkit.py](tests/test_debugkit.py) |
 | **P0** | Done | 46-action `Debug/*` Git Cola generator, config, guide & tests | [tools/gen_cola_config.py](tools/gen_cola_config.py), [cola-tools.gitconfig](cola-tools.gitconfig), [docs/GIT-COLA-AUTO.md](docs/GIT-COLA-AUTO.md), [tests/test_gen_cola_config.py](tests/test_gen_cola_config.py) |

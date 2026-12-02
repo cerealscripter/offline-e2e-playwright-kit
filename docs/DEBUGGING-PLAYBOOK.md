@@ -281,7 +281,7 @@ Guardrails while fixing:
 - **Never** add `--disable-web-security` or `--allow-running-insecure-content`.
 - **Never** silence `browser_health` console/page/HTTP errors — fix the underlying defect.
 - **Keep fixtures offline-safe:** respect `--allow-hosts`, `TZ=UTC`, `LANG=C.UTF-8`, `PYTHONHASHSEED=0`.
-- **If adding a Git Cola `guitool` action:** double-quote the entire `cmd` string, escape inner quotes (`\"`), and read `ARGS` / `FILENAME` via `os.environ` in Python (no `sh -c`).
+- **If adding a Git Cola `guitool` action:** double-quote the entire `cmd` string, escape inner quotes (`\"`), and read `ARGS` / `FILENAME` / `DIRNAME` via `os.environ` in Python (your script needs no shell, but note Git Cola itself launches `cmd` via `sh -c` — see [SCOUT-FINDINGS §4.3](SCOUT-FINDINGS.md#43-verified-env-injection--new-findings)).
 
 **Expected artifacts:**
 - Minimal `git diff` fixing the bug plus a targeted test with appropriate markers (`@pytest.mark.e2e`, `.smoke`, `.offline`).

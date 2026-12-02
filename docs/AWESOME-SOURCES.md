@@ -137,7 +137,7 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Git Cola Homepage** | https://git-cola.github.io/ | Sleek, Python/PyQt-based Git GUI whose `guitool.*` menu acts as a local automation launch pad. | GPL-2.0 |
 | **Git Cola Custom GUI Actions** | https://git-cola.github.io/share/doc/git-cola/html/git-cola.html#custom-gui-actions | Authoritative specification for `cmd`, `needsfile`, `argprompt`, `revprompt`, and injected env vars. | GPL-2.0 |
 | **Git Cola v1.9.4 Custom Reference** | https://git-cola.readthedocs.io/en/v1.9.4/custom.html | Detailed examples of custom `guitool` entries, submenus, and shortcut bindings. | GPL-2.0 |
-| **git-cola/git-cola Repository** | https://github.com/git-cola/git-cola | Upstream source code (see `cola/guitools.py`) verifying quoting and env-injection behavior. | GPL-2.0 |
+| **git-cola/git-cola Repository** | https://github.com/git-cola/git-cola | Upstream source code (see `cola/cmds.py::RunConfigAction.do`) verifying `sh -c` launch and `DIRNAME` env-injection behavior. | GPL-2.0 |
 | **Git `include.path` Config Spec** | https://git-scm.com/docs/git-config#_includes | Enables clean, modular inclusion of `cola-e2e.gitconfig` without mutating user `.gitconfig` directly. | GPL-2.0 |
 | **Git `git-gui` (`guitool.*`) Spec** | https://git-scm.com/docs/git-gui | Upstream `guitool.*` configuration contract inherited by Git Cola custom menu actions. | GPL-2.0 |
 
