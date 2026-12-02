@@ -1,4 +1,4 @@
-# Offline E2E Playwright Kit
+﻿# Offline E2E Playwright Kit
 
 [![Offline First](https://img.shields.io/badge/offline--first-zero%20WAN%20at%20runtime-0f766e.svg)](#3-layer-offline-isolation)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776ab.svg)](requirements.txt)
@@ -169,7 +169,7 @@ python3 tools/debugkit.py error-triage artifacts/junit.xml
 python3 tools/debugkit.py diff-impact --base HEAD~1
 ```
 
-> **Scout & Verification Reports:** See [docs/SCOUT-FINDINGS.md](docs/SCOUT-FINDINGS.md) for the repo gap audit (30 citable tools, Git Cola `sh -c`/`DIRNAME` findings, P0–P2 plan) and [docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md) for the independent verification gate (`27/27` files compile, `46/46` actions valid, `9/9` SHA-256 clean, XLSX `testzip` clean, `2` host env-blocked `pytest` checks).
+> **Scout & Verification Reports:** See [docs/SCOUT-FINDINGS.md](docs/SCOUT-FINDINGS.md) for the repo gap audit (30 citable tools, Git Cola `sh -c`/`DIRNAME` findings, P0–P2 plan) and [docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md) for the independent verification gate (`27/27` files compile, `48/48` actions valid, `9/9` SHA-256 clean, XLSX `testzip` clean, `2` host env-blocked `pytest` checks).
 
 ---
 
@@ -232,7 +232,7 @@ This kit enforces strict local-only execution across three independent layers so
 
 Looking for the underlying specs, static-analysis tools, git forensics utilities, OOXML references, or Awesome lists behind this kit?
 
-See **[docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md)** — a curated, categorized catalog of **112 citable resources** covering Playwright/pytest/Puppeteer, Chrome for Testing & CDP, Python AST/static analysis/call graphs, Git forensics, Git Cola actions, OOXML/XLSX specs, offline/airgap testing, SBOM/audit tools, and Awesome standards.
+See **[docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md)** — a curated, categorized catalog of **120 citable resources** covering Playwright/pytest/Puppeteer, Chrome for Testing & CDP, Python AST/static analysis/call graphs, Git forensics, Git Cola actions, OOXML/XLSX specs, offline/airgap testing, SBOM/audit tools, and Awesome standards.
 
 ---
 
@@ -251,7 +251,7 @@ Independent verification ([docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md)) and bu
 | Check | Command / Target | Observed Result | Source |
 | --- | --- | --- | --- |
 | **Python Compile Gate** | `python -m py_compile` (all `.py`) | `27/27` files compile (`FAILS=0`) | [docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md), [pyproject.toml](pyproject.toml) |
-| **DebugKit CLI & Tests** | `tools/debugkit.py selftest` + `tests/test_debugkit.py` | `23/23` selftest + `23/23` unit tests PASS | [tools/debugkit.py](tools/debugkit.py), [tests/test_debugkit.py](tests/test_debugkit.py) |
+| **DebugKit CLI & Tests** | `tools/debugkit.py selftest` + `tests/test_debugkit.py` | `23/23` selftest + `26/26` unit tests PASS | [tools/debugkit.py](tools/debugkit.py), [tests/test_debugkit.py](tests/test_debugkit.py) |
 | **Git Cola E2E Config** | `git config --file cola-e2e.gitconfig --list` | `23` keys, `9` `cmd` valid, `0` forbidden shell tokens | [cola-e2e.gitconfig](cola-e2e.gitconfig), [tools/cola_bridge.py](tools/cola_bridge.py) |
 | **Git Cola Debug Config** | `gen_cola_config.py --verify-only` + `test_gen_cola_config.py` | `48/48` actions valid, `165` keys, `0` dup shortcuts, `31/31` tests PASS | [cola-tools.gitconfig](cola-tools.gitconfig), [tools/gen_cola_config.py](tools/gen_cola_config.py), [tests/test_gen_cola_config.py](tests/test_gen_cola_config.py) |
 | **Subcommand Cross-Check** | `debugkit.build_parser()` vs `cola-tools.gitconfig` | `37/37` debugkit + `9/9` bridge subcommands verified | [docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md#check-table) |
@@ -273,10 +273,10 @@ Independent verification ([docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md)) and bu
 | **P0** | Done | Changed-code diff impact tests & combined JSON/JUnit audit driver | [tests/test_code_changes.py](tests/test_code_changes.py), [tools/e2e_audit.py](tools/e2e_audit.py) |
 | **P0** | Done | Git Cola `Actions > E2E` bridge & 9-action config pack | [tools/cola_bridge.py](tools/cola_bridge.py), [cola-e2e.gitconfig](cola-e2e.gitconfig), [docs/GIT-COLA-AUTOMATION.md](docs/GIT-COLA-AUTOMATION.md) |
 | **P0** | In progress | Mega Guide (9/50 chapters written, 41 outlined), pure-stdlib OOXML `SETUP.xlsx` & `dist/` pipeline | [mega-guide/MASTER.md](mega-guide/MASTER.md), [mega-guide/dist/MASTER.md](mega-guide/dist/MASTER.md), [mega-guide/tools/build_xlsx.py](mega-guide/tools/build_xlsx.py), [mega-guide/tools/pipeline.py](mega-guide/tools/pipeline.py) |
-| **P0** | Done | Awesome README hub, 112 sources, 12-phase playbook, templates, `Makefile` | [docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md), [docs/DEBUGGING-PLAYBOOK.md](docs/DEBUGGING-PLAYBOOK.md), [Makefile](Makefile) |
+| **P0** | Done | Awesome README hub, 120 sources, 12-phase playbook, templates, `Makefile` | [docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md), [docs/DEBUGGING-PLAYBOOK.md](docs/DEBUGGING-PLAYBOOK.md), [Makefile](Makefile) |
 | **P0** | Done | Pure-stdlib AST/complexity/imports/deadcode/forensics CLI + tests | [tools/debugkit.py](tools/debugkit.py), [tests/test_debugkit.py](tests/test_debugkit.py) |
-| **P0** | Done | 46-action `Debug/*` Git Cola generator, config, guide & tests | [tools/gen_cola_config.py](tools/gen_cola_config.py), [cola-tools.gitconfig](cola-tools.gitconfig), [docs/GIT-COLA-AUTO.md](docs/GIT-COLA-AUTO.md), [tests/test_gen_cola_config.py](tests/test_gen_cola_config.py) |
-| **P0** | Done | Repo scout findings & independent verification report (`PASS`, 27/27 compile, 46/46 actions, 2 env-blocked) | [docs/SCOUT-FINDINGS.md](docs/SCOUT-FINDINGS.md), [docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md) |
+| **P0** | Done | 48-action `Debug/*` Git Cola generator, config, guide & tests | [tools/gen_cola_config.py](tools/gen_cola_config.py), [cola-tools.gitconfig](cola-tools.gitconfig), [docs/GIT-COLA-AUTO.md](docs/GIT-COLA-AUTO.md), [tests/test_gen_cola_config.py](tests/test_gen_cola_config.py) |
+| **P0** | Done | Repo scout findings & independent verification report (`PASS`, 27/27 compile, 48/48 actions, 2 env-blocked) | [docs/SCOUT-FINDINGS.md](docs/SCOUT-FINDINGS.md), [docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md) |
 | **P1** | In Progress | VM `pytest` collection unblock, GUI semantic verification, call graphs, `--allow-dirty`, unified diff | [tests/test_code_changes.py](tests/test_code_changes.py), [tools/e2e_audit.py](tools/e2e_audit.py) |
 | **P2** | Planned | `tree-sitter` multi-language AST, SARIF output, [mega-guide/MASTER.md](mega-guide/MASTER.md) Ch. 10–50, GHCR image & `v1.1.0` | [Dockerfile](Dockerfile), [.github/workflows/offline-e2e.yml](.github/workflows/offline-e2e.yml), [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md) |
 
