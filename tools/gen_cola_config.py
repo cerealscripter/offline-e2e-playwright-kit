@@ -24,6 +24,7 @@ from typing import Iterable
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT = REPO_ROOT / "cola-tools.gitconfig"
 DEFAULT_PORTABLE_TOKEN = "{{E2E_ROOT}}"
+DEFAULT_PYTHON_PATH = "python"
 
 MODULE_FILES = {
     "debugkit": "tools/debugkit.py",
@@ -635,12 +636,26 @@ def _format_cmd_arg(arg: str) -> str:
     return arg
 
 
+def format_python_token(python_path: str) -> str:
+    """Return the interpreter token used at the start of every generated cmd."""
+    if not python_path.strip():
+        raise ValueError("--python-path must not be empty")
+    if "\n" in python_path or "\r" in python_path:
+        raise ValueError("--python-path must not contain newlines")
+    if any(ch.isspace() for ch in python_path):
+        if python_path.startswith('"') and python_path.endswith('"'):
+            return python_path
+        return f'"{python_path}"'
+    return python_path
+
+
 def build_cmd(
     spec: ToolSpec,
     repo_root: Path,
     *,
     portable: bool = False,
     portable_token: str = DEFAULT_PORTABLE_TOKEN,
+    python_path: str = DEFAULT_PYTHON_PATH,
 ) -> str:
     script_posix = resolve_module_script_str(
         spec.module,
@@ -648,17 +663,23 @@ def build_cmd(
         portable=portable,
         portable_token=portable_token,
     )
-    parts = ["python", f'"{script_posix}"', spec.subcommand]
+    parts = [format_python_token(python_path), f'"{script_posix}"', spec.subcommand]
     for extra in spec.extra_args:
         parts.append(_format_cmd_arg(extra))
     cmd = " ".join(parts)
-    validate_cmd(cmd, spec.name)
+    validate_cmd(cmd, spec.name, python_path=python_path)
     return cmd
 
 
-def validate_cmd(cmd: str, tool_name: str = "<unknown>") -> None:
-    if not cmd.startswith("python "):
-        raise ValueError(f"Tool {tool_name!r} cmd must start with 'python ': {cmd!r}")
+def validate_cmd(
+    cmd: str,
+    tool_name: str = "<unknown>",
+    *,
+    python_path: str = DEFAULT_PYTHON_PATH,
+) -> None:
+    prefix = format_python_token(python_path) + " "
+    if not cmd.startswith(prefix):
+        raise ValueError(f"Tool {tool_name!r} cmd must start with {prefix!r}: {cmd!r}")
     if "\n" in cmd or "\r" in cmd:
         raise ValueError(f"Tool {tool_name!r} cmd contains newline: {cmd!r}")
     for pattern in FORBIDDEN_SHELL_PATTERNS:
@@ -713,6 +734,7 @@ def expected_entries(
     *,
     portable: bool = False,
     portable_token: str = DEFAULT_PORTABLE_TOKEN,
+    python_path: str = DEFAULT_PYTHON_PATH,
 ) -> dict[str, str]:
     expected: dict[str, str] = {}
     for spec in specs:
@@ -722,6 +744,7 @@ def expected_entries(
             repo_root,
             portable=portable,
             portable_token=portable_token,
+            python_path=python_path,
         )
         if spec.needsfile:
             expected[f"{prefix}.needsfile"] = "true"
@@ -754,6 +777,7 @@ def render_gitconfig(
     *,
     portable: bool = False,
     portable_token: str = DEFAULT_PORTABLE_TOKEN,
+    python_path: str = DEFAULT_PYTHON_PATH,
 ) -> str:
     validated = validate_manifest(specs)
     lines = [
@@ -773,6 +797,7 @@ def render_gitconfig(
             repo_root,
             portable=portable,
             portable_token=portable_token,
+            python_path=python_path,
         )
         lines.append(format_section_header(spec.name))
         lines.append(f"    cmd = {format_gitconfig_value(cmd, always_quote=True)}")
@@ -872,7 +897,7 @@ def verify_strict_subcommands(
         if not key.endswith(".cmd"):
             continue
         tokens = shlex.split(cmd, posix=True)
-        if len(tokens) < 3 or tokens[0] != "python":
+        if len(tokens) < 3:
             errors.append(f"{key}: invalid cmd structure {cmd!r}")
             continue
         raw_script = tokens[1]
@@ -906,6 +931,7 @@ def verify_gitconfig(
     *,
     portable: bool = False,
     portable_token: str = DEFAULT_PORTABLE_TOKEN,
+    python_path: str = DEFAULT_PYTHON_PATH,
     strict: bool = False,
 ) -> dict[str, str]:
     expected = expected_entries(
@@ -913,6 +939,7 @@ def verify_gitconfig(
         repo_root,
         portable=portable,
         portable_token=portable_token,
+        python_path=python_path,
     )
     actual = parse_gitconfig_list(cfg_path)
     missing = [k for k in expected if k not in actual]
@@ -943,6 +970,7 @@ def generate_config(
     *,
     portable: bool = False,
     portable_token: str = DEFAULT_PORTABLE_TOKEN,
+    python_path: str = DEFAULT_PYTHON_PATH,
     strict: bool = False,
 ) -> tuple[Path, dict[str, str]]:
     specs = validate_manifest(default_manifest() if manifest is None else manifest)
@@ -951,6 +979,7 @@ def generate_config(
         repo_root,
         portable=portable,
         portable_token=portable_token,
+        python_path=python_path,
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(text, encoding="utf-8")
@@ -960,6 +989,7 @@ def generate_config(
         repo_root,
         portable=portable,
         portable_token=portable_token,
+        python_path=python_path,
         strict=strict,
     )
     return output_path, verified
@@ -1070,6 +1100,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo-root", type=Path, default=REPO_ROOT, help="Repository root path")
     ap.add_argument("--portable", action="store_true", help="Emit portable placeholder paths instead of machine paths")
     ap.add_argument("--portable-token", default=DEFAULT_PORTABLE_TOKEN, help="Placeholder token for --portable")
+    ap.add_argument("--python-path", default=DEFAULT_PYTHON_PATH, help="Interpreter token for every cmd (default: python; e.g. python3 or /opt/e2e-venv/bin/python)")
     ap.add_argument("--verify-only", action="store_true", help="Verify existing config without writing")
     ap.add_argument("--strict", action="store_true", help="Verify every cmd subcommand exists in target tool parser")
     ap.add_argument("--install", action="store_true", help="Add output file to global git include.path (dry-run unless --apply)")
@@ -1129,6 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
             args.repo_root,
             portable=args.portable,
             portable_token=args.portable_token,
+            python_path=args.python_path,
             strict=args.strict,
         )
         summary = {
@@ -1137,6 +1169,7 @@ def main(argv: list[str] | None = None) -> int:
             "tools": len(specs),
             "keys": len(actual),
             "portable": args.portable,
+            "python_path": args.python_path,
             "strict": args.strict,
         }
     else:
@@ -1146,6 +1179,7 @@ def main(argv: list[str] | None = None) -> int:
             args.repo_root,
             portable=args.portable,
             portable_token=args.portable_token,
+            python_path=args.python_path,
             strict=args.strict,
         )
         summary = {
@@ -1154,6 +1188,7 @@ def main(argv: list[str] | None = None) -> int:
             "tools": len(specs),
             "keys": len(actual),
             "portable": args.portable,
+            "python_path": args.python_path,
             "strict": args.strict,
         }
 

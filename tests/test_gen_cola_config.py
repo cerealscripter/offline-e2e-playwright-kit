@@ -402,6 +402,39 @@ def test_install_and_uninstall_dry_run_and_apply(tmp_path: Path) -> None:
     assert res_un_again["action"] == "not_installed"
 
 
+def _assert_python_path_roundtrip(tmp_path: Path, python_path: str, expected_prefix: str, filename: str) -> None:
+    out_cfg = tmp_path / filename
+    _, verified = gcg.generate_config(
+        out_cfg,
+        gcg.default_manifest(),
+        ROOT,
+        python_path=python_path,
+    )
+    parsed = _git_config_list(out_cfg)
+    assert parsed == verified
+    cmds = [v for k, v in parsed.items() if k.endswith(".cmd")]
+    assert len(cmds) == 48
+    for cmd in cmds:
+        assert cmd.startswith(expected_prefix), f"Expected {expected_prefix!r} in {cmd!r}"
+
+
+def test_python_path_default(tmp_path: Path) -> None:
+    _assert_python_path_roundtrip(tmp_path, "python", "python ", "py_default.gitconfig")
+
+
+def test_python_path_python3(tmp_path: Path) -> None:
+    _assert_python_path_roundtrip(tmp_path, "python3", "python3 ", "py_python3.gitconfig")
+
+
+def test_python_path_absolute_venv(tmp_path: Path) -> None:
+    _assert_python_path_roundtrip(
+        tmp_path,
+        "/opt/e2e-venv/bin/python",
+        "/opt/e2e-venv/bin/python ",
+        "py_venv.gitconfig",
+    )
+
+
 def test_install_handles_backslash_stored_paths(tmp_path: Path) -> None:
     fake_global = tmp_path / "global.gitconfig"
     target_cfg = tmp_path / "cola-tools.gitconfig"

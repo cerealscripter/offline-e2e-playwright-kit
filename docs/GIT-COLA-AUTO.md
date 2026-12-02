@@ -68,6 +68,18 @@ python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --repo-root /
 python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --output /workspace/playwright-offline-e2e/cola-tools.gitconfig --install --apply --json
 ```
 
+### Interpreter selection (`--python-path`)
+
+The default interpreter token is `python` (matches the checked-in config). On a Linux host where only `python3` exists, or when using a venv, pass `--python-path`. It is inserted verbatim as the first token of every `cmd`; paths containing spaces are automatically double-quoted.
+
+```bash
+python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --repo-root /workspace/playwright-offline-e2e --python-path python3 --strict --json
+```
+
+```bash
+python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --repo-root /workspace/playwright-offline-e2e --python-path /opt/e2e-venv/bin/python --strict --json
+```
+
 ---
 
 ## 3. Menu Trees & Action Summary
@@ -84,7 +96,45 @@ All 48 shortcuts live in the `Ctrl+Shift+Alt+<key>` namespace (`A-Z`, `0-9`, `F1
 
 ---
 
-## 4. Environment Variable Reference
+## 4. JSON Manifest Schema
+
+`--manifest <file.json>` accepts a JSON array of tool objects (or `{"tools": [...]}`). Unknown keys are ignored.
+
+| Key | Type | Required | Example / Notes |
+| --- | --- | --- | --- |
+| `name` | string | yes | `Debug/AST/Repo AST Summary`; `/` nests Git Cola menus |
+| `module` | string | yes | `debugkit` or `cola_bridge` (maps to `tools/<module>.py`) |
+| `function` / `subcommand` | string | yes | `ast-summary`, `status`; either key works |
+| `needsfile` | bool | no | `true` → only enabled when a file is selected (also sets `FILENAME`) |
+| `background` | bool | no | `true` → async (`core.fork`), implies `noconsole`/`norescan` |
+| `confirm` | bool | no | `true` → ask before running (ignored when a prompt is set) |
+| `argprompt` | string | no | Label → `ARGS`; debugkit actions must include `"$ARGS"` in `extra_args` |
+| `revprompt` | string | no | Label → `REVISION`; debugkit actions must include `"$REVISION"` in `extra_args` |
+| `shortcut` | string | no | `Ctrl+Shift+Alt+A`; unique, no built-in collisions |
+| `title` | string | no | Dialog/menu label |
+| `noconsole` | bool | no | Run without an output console |
+| `norescan` | bool | no | Skip working-tree rescan afterwards |
+| `revunmerged` | bool | no | Restrict revision picker to unmerged branches |
+| `prompt` | string | no | Intro text shown with the prompt |
+| `extra_args` | string or array | no | CLI args appended to cmd, e.g. `["--format", "json", "$FILENAME"]` |
+
+Minimal example:
+
+```json
+[
+  {
+    "name": "Debug/Git/Status",
+    "module": "cola_bridge",
+    "function": "status",
+    "shortcut": "Ctrl+Shift+Alt+K",
+    "title": "Show Git Cola injected env"
+  }
+]
+```
+
+---
+
+## 5. Environment Variable Reference
 
 ### Injected by Git Cola on every `guitool` invocation
 
@@ -118,7 +168,7 @@ Git Cola's `cola/cmds.py` `RunConfigAction.do` **unsets stale `ARGS`/`DIRNAME`/`
 
 ---
 
-## 5. Quoting & Verification Guarantees
+## 6. Quoting & Verification Guarantees
 
 - Bare `#` in an unquoted `.gitconfig` value starts a comment and truncates the rest of the line.
 - `tools/gen_cola_config.py` always emits `cmd = "..."` with `\` escaped as `\\` and `"` escaped as `\"`, and quotes any other field containing `#`, `;`, `"`, `\`, or leading/trailing whitespace.
@@ -128,7 +178,7 @@ Git Cola's `cola/cmds.py` `RunConfigAction.do` **unsets stale `ARGS`/`DIRNAME`/`
 
 ---
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
