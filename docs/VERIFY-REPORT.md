@@ -479,3 +479,46 @@ Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/dat
 **Notes:** all green, no transients. In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_gen_cola_config.py`, `tools/debugkit.py`, `tools/gen_cola_config.py` — all compiled and passed. Residual P2: pytest unavailable; BOM in `tests/test_gen_cola_config.py`.
 
 **NEXT:** round 20 — re-run battery; confirm in-flight edits landed; re-check 57/57, 48/165, 75/60 tests + 30/30 selftest, bootstrap(6), report-summary(6), summary-strict (emitted+checksum), manifest, git sync. Stop only on explicit human STOP.
+
+---
+
+# ROUND 20 SNAPSHOT (MILESTONE) — 2026-12-01 (HEAD 8ccf295 -> 2dcc360, in-flight edits)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report (audit JSONs only under `$env:TEMP\opencode`).
+
+| Check | Result | Exact command + output excerpt |
+|-------|--------|--------------------------------|
+| 20-1 DIRNAME | PASS | `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` |
+| 20-2 gitconfigs + 57/57 | PASS | `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shorts=0 dupnames=0 dupshorts=0 bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shorts=48 dupnames=0 dupshorts=0 bad=0 inline=0`; `TOTAL_CMDS=57 PYTHON_ONLY=57 SHELL_HITS=0` |
+| 20-3 py_compile | PASS | `PY_COMPILE_TOTAL=27 FAILS=0` |
+| 20-4 standalone tests + selftest | PASS (transients resolved) | initial gen failures (`assert "--summary-strict" in ps_chain`, then `CalledProcessError` on `--verify-only --strict --json`) during in-flight edits; re-runs -> gen `ALL 79 TESTS PASSED RC=0`, debugkit `Summary: 66/66 passed, 0 failed RC=0`, selftest `30/30 PASS, 0 FAIL RC=0` (final HEAD 2dcc360) |
+| 20-5 audits | PASS | verify `48 tools, 165 keys` RC=0; prompts `0 violations (5 argprompt, 2 revprompt)` RC=0; drift `0 entries` RC=0; checksum `48 tools, 165 keys` RC=0 |
+| 20-6 bootstrap (6) + report-summary (6) | PASS | `--bootstrap-reports $env:TEMP\opencode\cola-audit-r20 --clean-audit-dir` -> `BOOT_RC=0`, `ARTIFACTS=6`; `--report-summary` -> 6 PASS incl. `emitted PASS missing (allowed)`, `SUM_RC=0` |
+| 20-7 summary-strict | PASS | emitted snapshot + checksum refresh -> 6 PASS incl. `emitted PASS 48 tools, digest ok`, `STRICT_RC=0` |
+| 20-8 checksum / XLSX / bundle | PASS | `MANIFEST entries=9 MISMATCHES=[]`; `SHA256SUMS_MATCH=True`; `SETUP.xlsx testzip=None sheets=8` (both); `BUNDLE testzip=None entries=13` |
+| 20-9 pytest collection | BLOCKED | `py -3 -m pytest --collect-only -q` -> `No module named pytest` (host env) |
+| 20-10 git sync | PASS | `AHEAD_BEHIND= 0 0`, remote `cerealscripter/offline-e2e-playwright-kit`; no push by verifier |
+
+## 20-ROUND VERIFICATION SUMMARY
+
+| Item | Value |
+|------|-------|
+| Total verification rounds | 20 (rounds 1-20, this report) |
+| Current status | **ALL GREEN** — 0 open defects; 57/57 python-only cmds, 48/165 keys, 27/27 compile, 79/79 gen + 66/66 debugkit + 30/30 selftest, 4 audits, bootstrap(6), summary(6)+strict, 9/9 SHA-256, git synced |
+| Defects found & fixed (7) | see table below |
+| Environment caveats (not code defects) | pytest not installed on host (collection NOT VERIFIED); UTF-8 BOM in `tests/test_gen_cola_config.py` (compile-safe); `--summary-strict` requires emitted snapshot + SHA256SUMS refresh beyond plain bootstrap |
+
+| Defect | Severity then | Status | Evidence / source |
+|--------|---------------|--------|-------------------|
+| Configured debugkit alias wiring: 36 subcommands in `cola-tools.gitconfig` absent from `debugkit.build_parser()` | P0 | FIXED (round 1) | VERIFY direct: `invalid choice: 'ast-parse'`, RC=2; later `CONFIGURED_NOT_IN_PARSER= []` after remap to 12 real subcommands |
+| DIRNAME injection documented but not captured by `cola_bridge.py::env()` | P2 | FIXED (round 3) | VERIFY direct: `grep DIRNAME *.py` empty -> `cola_bridge.py:37` + `"dirname": "x"` RC=0 |
+| flaky-hints (`test_error_triage_flaky_hints`, empty `flaky_hints`) | P1 | FIXED (rounds 5→9) | VERIFY direct reproduction; fixed in `dd9f5f3` / confirmed at `96a1ff8` (34/34) |
+| trace-parse `_action_profile` NameError | P1 | FIXED (rounds 8→9) | VERIFY direct: selftest `NameError: name '_action_profile' is not defined`; fixed in `96a1ff8`, selftest 27/27→30/30 |
+| License alias | — | FIXED | reported by other gate / BUILD commits; not directly observed by this verifier |
+| Cycle off-by-one | — | FIXED | reported by other gate / BUILD commits; not directly observed by this verifier |
+| ET truthiness | — | FIXED | reported by other gate / BUILD commits; not directly observed by this verifier |
+| Formatter placement | — | FIXED | reported by other gate / BUILD commits; not directly observed by this verifier |
+
+**Notes:** numerous transient test failures during concurrent BUILD edits were reproduced and re-run to green in the same round (no residual defect). In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_debugkit.py`, `tests/test_gen_cola_config.py`, `tools/debugkit.py`, `tools/gen_cola_config.py` — all compiled and passed at final HEAD.
+
+**NEXT:** round 21 — re-run battery; confirm in-flight edits landed; re-check 57/57, 48/165, 79/66 tests + 30/30 selftest, bootstrap(6), summary(6)+strict, manifest, git sync. Stop only on explicit human STOP.
