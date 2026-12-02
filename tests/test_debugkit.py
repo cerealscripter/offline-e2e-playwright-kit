@@ -1042,6 +1042,27 @@ def test_diff_impact_coverage_gaps(tmp_path: Path):
     assert "coverage_gaps" not in json.loads(noop.stdout)
 
 
+def test_trace_parse_profile_option(tmp_path: Path):
+    zip_path = tmp_path / "pw.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr(
+            "trace.trace",
+            json.dumps({"type": "action", "method": "slow", "duration": 1500}) + "\n"
+            + json.dumps({"type": "action", "method": "fast", "duration": 20}) + "\n",
+        )
+    proc = _run_cli([
+        "trace-parse", str(zip_path), "--profile", "1", "--format", "json",
+    ])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert len(data["profile"]) == 1
+    assert data["profile"][0]["action"] == "slow"
+    assert data["profile"][0]["seconds"] == 1.5
+
+    txt = _run_cli(["trace-parse", str(zip_path), "--profile", "2"])
+    assert "Action profile (top slowest)" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1099,6 +1120,7 @@ def _run_standalone() -> int:
         test_git_forensics_author_overlap,
         test_ast_summary_cycle_risk_imports,
         test_diff_impact_coverage_gaps,
+        test_trace_parse_profile_option,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

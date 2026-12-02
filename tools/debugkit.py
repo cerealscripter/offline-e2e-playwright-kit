@@ -2046,6 +2046,8 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
     loopback = {"", "localhost", "127.0.0.1", "::1"}
 
     action_timestamps: list[float] = []
+    action_durations: list[dict[str, Any]] = []
+    last_ts: float | None = None
     with zipfile.ZipFile(file_path, "r") as zf:
         for info in sorted(zf.infolist(), key=lambda i: i.filename):
             entries.append({
@@ -2079,6 +2081,14 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
                         method = obj.get("method") or obj.get("apiName")
                         if method:
                             actions.append(str(method))
+                            dur_ms = obj.get("duration") or obj.get("wallTime")
+                            secs = float(dur_ms) / 1000.0 if isinstance(dur_ms, (int, float)) else None
+                            if secs is None and last_ts is not None and isinstance(obj.get("timestamp"), (int, float)):
+                                secs = max(0.0, (float(obj["timestamp"]) - last_ts) / 1000.0)
+                            if secs is not None:
+                                action_durations.append({"action": str(method), "seconds": round(secs, 4)})
+                        if isinstance(obj.get("timestamp"), (int, float)):
+                            last_ts = float(obj["timestamp"])
                         raw_ts = obj.get("timestamp") or obj.get("startTime") or obj.get("time")
                         if isinstance(raw_ts, (int, float)):
                             action_timestamps.append(float(raw_ts))
@@ -2104,6 +2114,7 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
         "ndjson_records": ndjson_records,
         "event_types": dict(sorted(event_types.items())),
         "actions": sorted(set(actions))[:50],
+        "action_durations": action_durations,
         "action_timing": {
             "timestamp_count": len(action_timestamps),
             "first_ms": min(action_timestamps) if action_timestamps else None,
@@ -2357,7 +2368,12 @@ def _parse_git_trace2_text(text: str, file_path: Path) -> dict[str, Any]:
     }
 
 
-def analyze_trace_parse(file_path: Path, kind: str = "auto") -> dict[str, Any]:
+def _action_profile(data: dict[str, Any], top: int) -> list[dict[str, Any]]:
+    rows = data.get("action_durations", [])
+    return sorted(rows, key=lambda r: (-r["seconds"], r["action"]))[:top]
+
+
+def analyze_trace_parse(file_path: Path, kind: str = "auto", profile: int = 10) -> dict[str, Any]:
     if not file_path.exists():
         raise FileNotFoundError(f"Trace file does not exist: {file_path}")
     if file_path.is_dir():
@@ -2400,11 +2416,18 @@ def analyze_trace_parse(file_path: Path, kind: str = "auto") -> dict[str, Any]:
                     chosen = "git-trace"
 
     if chosen == "playwright-zip":
-        return _parse_playwright_zip(file_path)
+        data = _parse_playwright_zip(file_path)
+        data["profile"] = _action_profile(data, profile)
+        return data
     if chosen == "coverage-xml":
         return _parse_coverage_xml_dict(file_path)
     if chosen == "junit":
-        return _parse_junit_xml_dict(file_path)
+        data = _parse_junit_xml_dict(file_path)
+        data["profile"] = sorted(
+            ({"name": c["classname"] + "::" + c["name"], "seconds": c["time"]} for c in data["slowest"]),
+            key=lambda x: (-x["seconds"], x["name"]),
+        )[:profile]
+        return data
     if chosen == "pytest-log":
         return _parse_pytest_log_dict(file_path)
     if chosen == "git-trace":
@@ -2447,6 +2470,10 @@ def format_trace_parse(data: dict[str, Any]) -> str:
         )
         for c in data["slowest"][:5]:
             lines.append(f"  slow: {c['time']}s {c['classname']}::{c['name']} [{c['status']}]")
+        if data.get("profile"):
+            lines.append("Action profile (top slowest):")
+            for p in data["profile"][:10]:
+                lines.append(f"  - {p['seconds']:>7.4f}s {p['name']}")
     elif kind == "coverage-xml":
         s = data["summary"]
         lines.append(
@@ -2482,6 +2509,10 @@ def format_trace_parse(data: dict[str, Any]) -> str:
                 f"Action timestamps: {timing['timestamp_count']} events, "
                 f"span={timing['span_ms']}ms ({timing['first_ms']} -> {timing['last_ms']})"
             )
+        if data.get("profile"):
+            lines.append("Action profile (top slowest):")
+            for p in data["profile"][:10]:
+                lines.append(f"  - {p['seconds']:>7.4f}s {p['action']}")
         lines.append(
             f"Network URLs: {data.get('network_url_count', 0)} | "
             f"Non-loopback hosts: {', '.join(data.get('non_loopback_hosts', [])) or 'none'}"
@@ -3560,6 +3591,7 @@ def run_selftest() -> dict[str, Any]:
             ("trace-parse:git2", ["trace-parse", str(git_trace2), "--repo", str(root)], "Trace2 events:"),
             ("trace-parse:junit", ["trace-parse", str(junit_xml), "--write-ops", "--repo", str(root)], "junit-xml"),
             ("trace-parse:pw", ["trace-parse", str(pw_zip), "--write-ops", "--repo", str(root)], "Action timestamps:"),
+            ("trace-parse:profile", ["trace-parse", str(pw_zip), "--profile", "2", "--repo", str(root)], "Action profile"),
             ("trace-parse:coverage", ["trace-parse", str(coverage_xml), "--repo", str(root)], "coverage-xml"),
             ("trace-parse:log", ["trace-parse", str(pytest_log), "--repo", str(root)], "pytest-log"),
             ("error-triage", ["error-triage", str(junit_xml), "--write-ops", "--repo", str(root)], "AssertionError"),
@@ -3730,6 +3762,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         default="auto",
     )
+    p_tr.add_argument("--profile", type=int, default=10, help="Top-N slowest actions/tests profile (default: 10).")
 
     p_err = sub.add_parser("error-triage", parents=[sub_common], help="Group JUnit XML failures/errors by root cause and rank slowest tests.")
     p_err.add_argument("junit_xml", help="Path to JUnit XML report.")
@@ -3831,7 +3864,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "trace-parse":
             fpath = Path(args.file)
-            payload = analyze_trace_parse(fpath, kind=args.kind)
+            payload = analyze_trace_parse(fpath, kind=args.kind, profile=args.profile)
             _emit_result(args, payload, format_trace_parse, Path(args.repo) if args.repo else fpath)
             return 0
 
