@@ -461,6 +461,72 @@ def test_json_out_writes_valid_artifact(tmp_path: Path) -> None:
     assert str(artifact) in proc.stdout
 
 
+def test_check_prompts_json_out_artifact(tmp_path: Path) -> None:
+    artifact = tmp_path / "prompts.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--check-prompts",
+            "--json-out",
+            str(artifact),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    assert artifact.exists()
+    on_disk = json.loads(artifact.read_text(encoding="utf-8"))
+    assert on_disk == json.loads(proc.stdout)
+    assert on_disk["ok"] is True
+    assert on_disk["total_violations"] == 0
+
+
+def test_three_json_audit_reports_share_schema(tmp_path: Path) -> None:
+    artifacts = {
+        "verify": tmp_path / "verify.json",
+        "prompts": tmp_path / "prompts.json",
+        "drift": tmp_path / "drift.json",
+    }
+    invocations = [
+        ("verify", ["--verify-only", "--strict"]),
+        ("prompts", ["--check-prompts"]),
+        ("drift", ["--diff-manifest"]),
+    ]
+    for name, args in invocations:
+        subprocess.run(
+            [
+                sys.executable,
+                str(TOOLS_DIR / "gen_cola_config.py"),
+                *args,
+                "--json-out",
+                str(artifacts[name]),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
+
+    verify = json.loads(artifacts["verify"].read_text(encoding="utf-8"))
+    prompts = json.loads(artifacts["prompts"].read_text(encoding="utf-8"))
+    drift = json.loads(artifacts["drift"].read_text(encoding="utf-8"))
+
+    for report in (verify, prompts, drift):
+        assert report["ok"] is True
+        assert report["tools"] == 48
+    assert verify["status"] == "verified"
+    assert verify["keys"] == 165
+    assert isinstance(prompts["violations"], list) and prompts["violations"] == []
+    assert isinstance(prompts["counts"], dict)
+    assert drift["total_drift"] == 0
+    assert isinstance(drift["configured"], dict) and isinstance(drift["parser"], dict)
+
+
 def test_diff_manifest_clean() -> None:
     proc = subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"), "--diff-manifest", "--json"],

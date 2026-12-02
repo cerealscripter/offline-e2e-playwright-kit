@@ -761,6 +761,7 @@ def diff_manifest(specs: Iterable[ToolSpec], repo_root: Path) -> dict[str, objec
     total = len(configured_but_missing) + len(parser_but_unconfigured)
     return {
         "ok": total == 0,
+        "tools": len(items),
         "configured": configured,
         "parser": discovered,
         "configured_but_missing": configured_but_missing,
@@ -777,6 +778,7 @@ def check_prompts(specs: Iterable[ToolSpec]) -> dict[str, object]:
       reads those variables directly from os.environ.
     - No action without a prompt should reference those tokens.
     """
+    specs = list(specs)
     violations: list[str] = []
     counts = {"argprompt": 0, "revprompt": 0, "token_without_prompt": 0, "missing_token": 0}
     for spec in specs:
@@ -804,6 +806,7 @@ def check_prompts(specs: Iterable[ToolSpec]) -> dict[str, object]:
 
     return {
         "ok": not violations,
+        "tools": len(specs),
         "violations": violations,
         "counts": counts,
         "total_violations": len(violations),
@@ -1283,6 +1286,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         summary = {
             "status": "verified",
+            "ok": True,
             "output": str(args.output),
             "tools": len(specs),
             "keys": len(actual),
@@ -1302,6 +1306,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         summary = {
             "status": "generated",
+            "ok": True,
             "output": str(out),
             "tools": len(specs),
             "keys": len(actual),
