@@ -1357,6 +1357,73 @@ def test_offline_audit_telemetry_patterns(tmp_path: Path):
     assert "Telemetry/DNS endpoint signals" in txt.stdout
 
 
+def test_diff_impact_priority_ranking(tmp_path: Path):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "mod.py").write_text("def alpha():\n    return 1\n\ndef beta():\n    return 2\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_a.py").write_text(
+        "from mod import alpha, beta\ndef test_all():\n    assert alpha() and beta()\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_b.py").write_text(
+        "def test_unrelated():\n    assert True\n",
+        encoding="utf-8",
+    )
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    debugkit.run_git(repo, "tag", "base", check=True)
+    (repo / "mod.py").write_text("def alpha():\n    return 10\n\ndef beta():\n    return 2\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "fix: change", check=True)
+    proc = _run_cli(["diff-impact", "base", "--priority", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    priorities = json.loads(proc.stdout)["test_priorities"]
+    assert priorities[0]["test_file"] == "tests/test_a.py"
+    assert priorities[0]["priority_score"] > 0
+    txt = _run_cli(["diff-impact", "base", "--priority", "--repo", str(repo)])
+    assert "Test execution priority" in txt.stdout
+
+
+def test_trace_parse_git_trace_argv_anomalies(tmp_path: Path):
+    trace = tmp_path / "git.trace"
+    trace.write_text(
+        "12:00:00.100000 git.c:100 trace: built-in: git push --force origin main\n"
+        "12:00:00.200000 git.c:100 trace: built-in: git commit --no-verify -m x\n"
+        "12:00:00.300000 git.c:100 trace: built-in: git reset --hard HEAD~1\n"
+        "12:00:00.400000 git.c:100 trace: built-in: git status --short\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["trace-parse", str(trace), "--format", "json"])
+    assert proc.returncode == 0
+    anomalies = {a["pattern"] for a in json.loads(proc.stdout)["argv_anomalies"]}
+    assert {"force-push", "no-verify", "hard-reset"} <= anomalies, anomalies
+    txt = _run_cli(["trace-parse", str(trace)])
+    assert "Suspicious git argv" in txt.stdout
+
+
+def test_deadcode_fixture_param_attribution(tmp_path: Path):
+    (tmp_path / "helpers.py").write_text(
+        "def param_value():\n    return 'x'\n\n"
+        "def standalone_unused():\n    return 1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_params.py").write_text(
+        "import pytest\n"
+        "from helpers import param_value\n\n"
+        "@pytest.mark.parametrize('value', ['param_value'])\n"
+        "def test_param(value):\n    assert value\n\n"
+        "def test_with_fixture(param_value):\n    assert param_value\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["deadcode", str(tmp_path), "--format", "json"])
+    assert proc.returncode == 0
+    names = {u["name"] for u in json.loads(proc.stdout)["unreferenced"]}
+    assert "standalone_unused" in names, names
+    assert "param_value" not in names, names
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1429,6 +1496,9 @@ def _run_standalone() -> int:
         test_error_triage_failure_clusters,
         test_git_forensics_blob_path_risk,
         test_offline_audit_telemetry_patterns,
+        test_diff_impact_priority_ranking,
+        test_trace_parse_git_trace_argv_anomalies,
+        test_deadcode_fixture_param_attribution,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

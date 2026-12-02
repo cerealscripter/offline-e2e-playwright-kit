@@ -1377,6 +1377,18 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
                 and node.func.id in ("getattr", "setattr", "globals")
             ):
                 dynamic_ref_sites += 1
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "parametrize"
+                and len(node.args) >= 2
+            ):
+                for elt in ast.walk(node.args[1]):
+                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                        referenced_names.add(elt.value)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                for arg in (*node.args.args, *node.args.kwonlyargs):
+                    referenced_names.add(arg.arg)
 
     exports.update(_collect_console_entrypoint_symbols(root))
 
@@ -2122,6 +2134,14 @@ def _parse_git_trace_text(text: str, file_path: Path) -> dict[str, Any]:
     timestamps: list[str] = []
     errors: list[str] = []
     trace_lines = 0
+    argv_anomalies: list[dict[str, Any]] = []
+    suspicious_patterns = (
+        ("force-push", r"push\b.*(--force|-f\b)"),
+        ("no-verify", r"--no-verify"),
+        ("hard-reset", r"reset\s+--hard"),
+        ("branch-delete", r"branch\s+(-D|--delete)"),
+        ("clean-force", r"clean\s+-fd"),
+    )
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -2136,6 +2156,13 @@ def _parse_git_trace_text(text: str, file_path: Path) -> dict[str, Any]:
             categories[cat] += 1
             if "run_command:" in msg or "built-in:" in msg:
                 commands.append(msg)
+                for label, pattern in suspicious_patterns:
+                    if re.search(pattern, msg, flags=re.IGNORECASE):
+                        argv_anomalies.append({
+                            "line": len(timestamps),
+                            "pattern": label,
+                            "detail": msg[:200],
+                        })
         elif line.startswith("trace:"):
             trace_lines += 1
             msg = line[len("trace:"):].strip()
@@ -2157,6 +2184,7 @@ def _parse_git_trace_text(text: str, file_path: Path) -> dict[str, Any]:
         "categories": dict(sorted(categories.items())),
         "commands": commands[:50],
         "errors": errors[:25],
+        "argv_anomalies": argv_anomalies,
     }
 
 
@@ -2675,6 +2703,10 @@ def format_trace_parse(data: dict[str, Any]) -> str:
             lines.append(f"  cmd: {cmd}")
         for err in data["errors"][:10]:
             lines.append(f"  err: {err}")
+        if data.get("argv_anomalies"):
+            lines.append("Suspicious git argv:")
+            for a in data["argv_anomalies"][:10]:
+                lines.append(f"  ! [{a['pattern']}] {a['detail']}")
     elif kind == "git-trace2":
         lines.append(
             f"Lines: {data['total_lines']} | Trace2 events: {data['events']} | "
@@ -3262,6 +3294,7 @@ def analyze_diff_impact(
     include_worktree: bool = False,
     risk: bool = False,
     coverage_path: Path | None = None,
+    priority: bool = False,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
@@ -3510,6 +3543,26 @@ def analyze_diff_impact(
         except (ValueError, OSError, ET.ParseError):
             result["coverage_gaps"] = []
 
+    if priority and not result.get("empty_repo"):
+        priorities: list[dict[str, Any]] = []
+        for imp in impacted:
+            files = imp["matched_changed_files"]
+            score = (
+                10 * len(imp["matched_symbols"])
+                + 5 * len(imp["matched_test_functions"])
+                + 3 * len(files)
+                + (2 * len(imp.get("via_fixtures", [])))
+            )
+            priorities.append({
+                "test_file": imp["test_file"],
+                "priority_score": score,
+                "matched_symbols": imp["matched_symbols"],
+                "matched_changed_files": files,
+                "via_fixtures": imp.get("via_fixtures", []),
+            })
+        priorities.sort(key=lambda p: (-p["priority_score"], p["test_file"]))
+        result["test_priorities"] = priorities
+
     return result
 
 
@@ -3546,6 +3599,17 @@ def format_diff_impact(data: dict[str, Any]) -> str:
                 f"  - {rr['risk_score']:>5} {rr['file']}::{rr['symbol']} "
                 f"(cx={rr['complexity']} refs={rr['test_references']} churn={rr['file_churn_commits']})"
             )
+    if data.get("test_priorities"):
+        lines.append("Test execution priority (ranked):")
+        for p in data["test_priorities"][:15]:
+            lines.append(
+                f"  - score={p['priority_score']:>3} {p['test_file']} "
+                f"symbols={p['matched_symbols']} files={p['matched_changed_files']}"
+            )
+    if data.get("coverage_gaps"):
+        lines.append("Coverage gaps on changed symbols:")
+        for g in data["coverage_gaps"][:15]:
+            lines.append(f"  - {g['file']}::{g['symbol']} missed lines {g['missed_lines']}")
     if data["unmapped_changed"]:
         lines.append(f"Unmapped changed files: {', '.join(data['unmapped_changed'])}")
     return "\n".join(lines)
@@ -3961,6 +4025,7 @@ def run_selftest() -> dict[str, Any]:
             ("error-triage:log", ["error-triage", str(pytest_log), "--repo", str(root)], "DeprecationWarning"),
             ("error-triage:compare", ["error-triage", str(junit_xml), "--compare", str(junit_xml), "--repo", str(root)], "Comparison vs"),
             ("diff-impact:risk", ["diff-impact", "v0.1.0", "--risk", "--repo", str(root)], "Symbol risk"),
+            ("diff-impact:priority", ["diff-impact", "v0.1.0", "--priority", "--repo", str(root)], "Test execution priority"),
             ("diff-impact", ["diff-impact", "v0.1.0", "--repo", str(root), "--write-ops"], "test_alpha.py"),
             ("offline-audit", ["offline-audit", str(root), "--write-ops", "--repo", str(root)], "Offline Readiness Audit:"),
             ("env-diag", ["env-diag", "--repo", str(root), "--write-ops"], "Offline posture:"),
@@ -4145,6 +4210,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dif.add_argument("--include-worktree", action="store_true", help="Include uncommitted staged/unstaged changes.")
     p_dif.add_argument("--risk", action="store_true", help="Rank changed symbols by complexity x references x churn.")
     p_dif.add_argument("--coverage", default=None, help="Optional Cobertura coverage.xml for changed-symbol coverage gaps.")
+    p_dif.add_argument("--priority", action="store_true", help="Rank impacted tests by execution priority.")
 
     p_off = sub.add_parser("offline-audit", parents=[sub_common], help="Scan code/configs for non-loopback URLs and external imports.")
     p_off.add_argument("path", help="File or directory to audit.")
@@ -4264,6 +4330,7 @@ def main(argv: list[str] | None = None) -> int:
                 include_worktree=args.include_worktree,
                 risk=args.risk,
                 coverage_path=Path(args.coverage) if args.coverage else None,
+                priority=args.priority,
             )
             _emit_result(args, payload, format_diff_impact, repo)
             return 0
