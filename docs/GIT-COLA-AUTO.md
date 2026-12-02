@@ -94,6 +94,12 @@ Add `--checksum-manifest` to any `--json-out` run to write `<dir>/SHA256SUMS.txt
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --strict --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-verify.json" --checksum-manifest
 ```
 
+Caveat: `SHA256SUMS.txt` covers **all** `*.json` files already present in the `--json-out` directory, so stale reports from earlier runs are included. Use explicit opt-in `--clean-audit-dir` (with `--json-out`) to delete only stale `*.json` and `SHA256SUMS.txt` in that directory before writing reports; no other files are touched.
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --strict --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-verify.json" --checksum-manifest --clean-audit-dir
+```
+
 To audit an externally generated portable config, pass the token used inside it with `--verify-only`; it is rematerialized to `--repo-root` in memory for the round-trip check (the file on disk is not modified):
 
 ```powershell

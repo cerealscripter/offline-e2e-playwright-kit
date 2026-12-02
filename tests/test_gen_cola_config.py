@@ -436,6 +436,86 @@ def test_python_path_absolute_venv(tmp_path: Path) -> None:
     )
 
 
+def test_checksum_manifest_multiple_reports_and_clean_dir(tmp_path: Path) -> None:
+    stale = tmp_path / "stale.json"
+    stale.write_text('{"old": true}', encoding="utf-8")
+    keep = tmp_path / "keep.txt"
+    keep.write_text("do not delete", encoding="utf-8")
+
+    verify_report = tmp_path / "cola-verify.json"
+    first = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--verify-only",
+            "--strict",
+            "--json-out",
+            str(verify_report),
+            "--checksum-manifest",
+            "--clean-audit-dir",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    assert not stale.exists()
+    assert keep.exists()
+    assert "cleaned 1 stale audit file(s)" in first.stdout
+
+    prompts_report = tmp_path / "cola-prompts.json"
+    subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--check-prompts",
+            "--json-out",
+            str(prompts_report),
+            "--checksum-manifest",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    lines = (tmp_path / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+    expected = {
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"
+        for p in (verify_report, prompts_report)
+    }
+    assert set(lines) == expected
+    assert len(lines) == 2
+
+
+def test_checksum_manifest_detects_tampered_report(tmp_path: Path) -> None:
+    report = tmp_path / "cola-verify.json"
+    subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--verify-only",
+            "--strict",
+            "--json-out",
+            str(report),
+            "--checksum-manifest",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    stored_line = (tmp_path / "SHA256SUMS.txt").read_text(encoding="utf-8").strip()
+    stored_digest = stored_line.split("  ", 1)[0]
+
+    report.write_text(report.read_text(encoding="utf-8").replace('"tools": 48', '"tools": 47'), encoding="utf-8")
+    actual_digest = hashlib.sha256(report.read_bytes()).hexdigest()
+    assert actual_digest != stored_digest
+    assert stored_line != f"{actual_digest}  cola-verify.json"
+
+
 def test_verify_only_external_portable_token(tmp_path: Path) -> None:
     external = tmp_path / "external.gitconfig"
     gcg.generate_config(

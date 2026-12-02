@@ -735,6 +735,23 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
     return items
 
 
+def clean_audit_dir(directory: Path) -> list[str]:
+    """Remove only stale *.json and SHA256SUMS.txt from an audit output dir."""
+    directory = Path(directory)
+    if not directory.exists():
+        return []
+    protected = {REPO_ROOT.resolve(), Path.home().resolve()}
+    if directory.resolve() in protected:
+        raise ValueError(f"Refusing to clean a protected directory: {directory}")
+    removed: list[str] = []
+    for pattern in ("*.json", "SHA256SUMS.txt"):
+        for path in sorted(directory.glob(pattern)):
+            if path.is_file():
+                path.unlink()
+                removed.append(path.name)
+    return removed
+
+
 def write_checksum_manifest(directory: Path) -> Path:
     """Write SHA256SUMS.txt for all JSON audit reports in a directory."""
     directory = Path(directory)
@@ -1211,6 +1228,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--diff-manifest", action="store_true", help="Compare manifest subcommands against sibling tool parsers (read-only)")
     ap.add_argument("--json-out", type=Path, default=None, help="Write audit result JSON to path (verify/check-prompts/diff-manifest)")
     ap.add_argument("--checksum-manifest", action="store_true", help="Write SHA256SUMS.txt for JSON reports in the --json-out directory")
+    ap.add_argument("--clean-audit-dir", action="store_true", help="Before writing reports, delete stale *.json and SHA256SUMS.txt in --json-out dir only")
     ap.add_argument("--verify-only", action="store_true", help="Verify existing config without writing")
     ap.add_argument("--strict", action="store_true", help="Verify every cmd subcommand exists in target tool parser")
     ap.add_argument("--install", action="store_true", help="Add output file to global git include.path (dry-run unless --apply)")
@@ -1227,6 +1245,10 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("Choose either --install or --uninstall, not both.")
 
     token = args.portable_token or DEFAULT_PORTABLE_TOKEN
+    cleaned: list[str] = []
+    if args.json_out and args.clean_audit_dir:
+        cleaned = clean_audit_dir(args.json_out.parent)
+        print(f"[gen-cola-config] cleaned {len(cleaned)} stale audit file(s)")
 
     if args.manifest:
         raw_specs = load_manifest(args.manifest)
