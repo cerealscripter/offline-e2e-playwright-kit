@@ -635,7 +635,7 @@ def test_report_summary_missing_or_tampered_modules_fails(tmp_path: Path) -> Non
     modules_file.unlink()
     proc = subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
-         "--report-summary", "--report-dir", str(tmp_path)],
+         "--report-summary", "--summary-strict", "--report-dir", str(tmp_path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     assert proc.returncode != 0
@@ -648,11 +648,40 @@ def test_report_summary_missing_or_tampered_modules_fails(tmp_path: Path) -> Non
     modules_file.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
     proc = subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
-         "--report-summary", "--report-dir", str(tmp_path)],
+         "--report-summary", "--summary-strict", "--report-dir", str(tmp_path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     assert proc.returncode != 0
     assert "modules  FAIL" in proc.stdout
+
+
+def test_report_summary_strict_passes_on_fresh_bootstrap(tmp_path: Path) -> None:
+    _prepare_reports(tmp_path)
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--summary-strict", "--report-dir", str(tmp_path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.stdout.count("PASS") == 5
+    assert "FAIL" not in proc.stdout
+
+
+def test_report_summary_default_tolerates_stale_modules(tmp_path: Path) -> None:
+    _prepare_reports(tmp_path)
+    modules_file = tmp_path / "cola-modules.json"
+    modules_file.unlink()
+    out = tmp_path / "cola-summary.json"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(tmp_path), "--json-out", str(out)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.returncode == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["ok"] is True
+    assert payload["strict_optional"] is False
+    assert payload["checks"]["modules"]["ok"] is False
+    assert "missing/stale" in payload["checks"]["modules"]["detail"]
 
 
 def test_bootstrap_writes_modules_json(tmp_path: Path) -> None:

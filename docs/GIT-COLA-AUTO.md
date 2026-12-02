@@ -100,7 +100,11 @@ Both chains are documented: the PowerShell chain above targets the Windows host,
 
 ### Combined human-readable audit view (`--report-summary`)
 
-Reads the five reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json`, `cola-modules.json`, plus `SHA256SUMS.txt` for both checksums) from `--report-dir` (default `artifacts`) and prints one PASS/FAIL line per check; exit code is nonzero if any check fails or a report is missing/stale. Add `--json-out <path>` to also persist the combined summary as JSON (with `--checksum-manifest` if desired):
+Reads the five reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json`, `cola-modules.json`, plus `SHA256SUMS.txt` for both checksums) from `--report-dir` (default `artifacts`) and prints one PASS/FAIL line per check; exit code is nonzero if any **core** check fails or a core report is missing/stale. The optional module-registry check is reported but does not gate the exit code unless `--summary-strict` is passed (default `false` for backward compatibility):
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --summary-strict
+``` Add `--json-out <path>` to also persist the combined summary as JSON (with `--checksum-manifest` if desired):
 
 ```powershell
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json"
