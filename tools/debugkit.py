@@ -1204,6 +1204,16 @@ def analyze_imports(target: Path, layers: list[str] | None = None, cost: bool = 
                     })
         layer_violations.sort(key=lambda v: (v["from"], v["to"]))
 
+    cycle_depth: dict[str, int] = {}
+    for cyc in cycles:
+        depth = len(cyc) - 1 if len(cyc) > 1 and cyc[0] == cyc[-1] else len(cyc)
+        for mod in set(cyc):
+            cycle_depth[mod] = max(cycle_depth.get(mod, 0), depth)
+    cycle_depth_heatmap = [
+        {"module": mod, "max_cycle_len": depth}
+        for mod, depth in sorted(cycle_depth.items(), key=lambda x: (-x[1], x[0]))
+    ]
+
     import_cost: list[dict[str, Any]] = []
     if cost:
         for entry in per_file:
@@ -1235,6 +1245,7 @@ def analyze_imports(target: Path, layers: list[str] | None = None, cost: bool = 
         "local_modules": sorted(local_modules),
         "local_graph": graph_dict,
         "cycles": cycles,
+        "cycle_depth_heatmap": cycle_depth_heatmap,
         "longest_chains": longest_chains,
         "max_chain_depth": max((len(c) for c in longest_chains), default=0),
         "layers": layers or [],
@@ -1277,6 +1288,10 @@ def format_imports(data: dict[str, Any]) -> str:
             lines.append("  ! " + " -> ".join(cyc))
     else:
         lines.append("Cycles detected: none")
+    if data.get("cycle_depth_heatmap"):
+        lines.append("Cycle-depth heatmap (max cycle length per module):")
+        for h in data["cycle_depth_heatmap"][:10]:
+            lines.append(f"  - {h['module']}: {h['max_cycle_len']}")
     lines.append(f"Max local import chain depth: {data['max_chain_depth']}")
     if data.get("longest_chains"):
         lines.append("Longest import chains:")
@@ -2375,6 +2390,8 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
     errors: list[str] = []
     network_urls: list[str] = []
     non_loopback_hosts: set[str] = set()
+    network_methods: Counter[str] = Counter()
+    network_status_classes: Counter[str] = Counter()
     screenshots = 0
     resources = 0
     ndjson_records = 0
@@ -2444,6 +2461,14 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
                             failure_categories[category] += 1
                         # Inspect Playwright network snapshot URLs if present
                         req = obj.get("snapshot", {}).get("request") if isinstance(obj.get("snapshot"), dict) else None
+                        resp = obj.get("snapshot", {}).get("response") if isinstance(obj.get("snapshot"), dict) else None
+                        if isinstance(req, dict):
+                            method = req.get("method")
+                            if isinstance(method, str):
+                                network_methods[method.upper()] += 1
+                        status = resp.get("status") if isinstance(resp, dict) else obj.get("status")
+                        if isinstance(status, (int, float)):
+                            network_status_classes[f"{int(status) // 100}xx"] += 1
                         url = (req.get("url") if isinstance(req, dict) else None) or obj.get("url")
                         if isinstance(url, str) and url.startswith(("http://", "https://")):
                             network_urls.append(url)
@@ -2471,6 +2496,8 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
             "span_ms": round(max(action_timestamps) - min(action_timestamps), 3) if action_timestamps else 0.0,
         },
         "network_url_count": len(network_urls),
+        "network_methods": dict(sorted(network_methods.items())),
+        "network_status_classes": dict(sorted(network_status_classes.items())),
         "non_loopback_hosts": sorted(non_loopback_hosts),
         "errors": errors[:25],
         "entries": entries[:50],
@@ -2890,6 +2917,11 @@ def format_trace_parse(data: dict[str, Any]) -> str:
             f"Network URLs: {data.get('network_url_count', 0)} | "
             f"Non-loopback hosts: {', '.join(data.get('non_loopback_hosts', [])) or 'none'}"
         )
+        if data.get("network_methods") or data.get("network_status_classes"):
+            lines.append(
+                f"  Network methods: {data.get('network_methods', {})} | "
+                f"status classes: {data.get('network_status_classes', {})}"
+            )
         if data.get("host_verdict"):
             hv = data["host_verdict"]
             lines.append(
@@ -3587,12 +3619,19 @@ def analyze_diff_impact(
             for tname, params in sorted(injections.items()):
                 if any(p in via_fixtures for p in params) and tname not in matched_test_funcs:
                     matched_test_funcs.append(tname)
+            if matched_syms:
+                confidence = "high"
+            elif via_fixtures or any(symbol_map.get(f) for f in matched_files):
+                confidence = "medium"
+            else:
+                confidence = "low"
             impacted.append({
                 "test_file": tf_rel,
                 "matched_changed_files": sorted(matched_files),
                 "matched_symbols": sorted(matched_syms),
                 "matched_test_functions": matched_test_funcs,
                 "via_fixtures": via_fixtures,
+                "confidence": confidence,
             })
 
     unmapped = sorted(set(changed_sorted) - covered_changed)
@@ -3737,7 +3776,8 @@ def format_diff_impact(data: dict[str, Any]) -> str:
             fi_note = f" via_fixtures={imp['via_fixtures']}" if imp.get("via_fixtures") else ""
             lines.append(
                 f"  - {imp['test_file']}: files={imp['matched_changed_files']} "
-                f"symbols={imp['matched_symbols']} tests={imp['matched_test_functions']}{fi_note}"
+                f"symbols={imp['matched_symbols']} tests={imp['matched_test_functions']}{fi_note} "
+                f"confidence={imp.get('confidence', 'unknown')}"
             )
     if data.get("symbol_risk") is not None:
         lines.append("Symbol risk (complexity x references x churn):")

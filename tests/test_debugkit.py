@@ -1552,6 +1552,74 @@ def test_error_triage_failure_timeline(tmp_path: Path):
     assert "Failure-burst timeline" in txt.stdout
 
 
+def test_diff_impact_confidence_labels(tmp_path: Path):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "mod.py").write_text("def target():\n    return 1\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_direct.py").write_text(
+        "from mod import target\ndef test_direct():\n    assert target() == 1\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_weak.py").write_text(
+        "def test_weak():\n    assert True\n",
+        encoding="utf-8",
+    )
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    debugkit.run_git(repo, "tag", "base", check=True)
+    (repo / "mod.py").write_text("def target():\n    return 2\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "fix: change", check=True)
+    proc = _run_cli(["diff-impact", "base", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    conf = {i["test_file"]: i["confidence"] for i in json.loads(proc.stdout)["impacted_tests"]}
+    assert conf.get("tests/test_direct.py") == "high", conf
+    txt = _run_cli(["diff-impact", "base", "--repo", str(repo)])
+    assert "confidence=" in txt.stdout
+
+
+def test_imports_cycle_depth_heatmap(tmp_path: Path):
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "a.py").write_text("from pkg import b\n", encoding="utf-8")
+    (pkg / "b.py").write_text("from pkg import a\n", encoding="utf-8")
+    (pkg / "c.py").write_text("from pkg import a\n", encoding="utf-8")
+    proc = _run_cli(["imports", str(pkg), "--format", "json"])
+    assert proc.returncode == 0
+    heat = {h["module"]: h["max_cycle_len"] for h in json.loads(proc.stdout)["cycle_depth_heatmap"]}
+    assert heat.get("pkg.a") == 2, heat
+    assert heat.get("pkg.b") == 2, heat
+    assert "pkg.c" not in heat, heat
+    txt = _run_cli(["imports", str(pkg)])
+    assert "Cycle-depth heatmap" in txt.stdout
+
+
+def test_trace_parse_network_method_status(tmp_path: Path):
+    zip_path = tmp_path / "pw.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr(
+            "0-trace.network",
+            json.dumps({"type": "resource-snapshot", "snapshot": {
+                "request": {"url": "https://cdn.example.invalid/a.js", "method": "GET"},
+                "response": {"status": 200},
+            }}) + "\n"
+            + json.dumps({"type": "resource-snapshot", "snapshot": {
+                "request": {"url": "https://api.example.invalid/v1", "method": "POST"},
+                "response": {"status": 503},
+            }}) + "\n",
+        )
+    proc = _run_cli(["trace-parse", str(zip_path), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["network_methods"] == {"GET": 1, "POST": 1}
+    assert data["network_status_classes"] == {"2xx": 1, "5xx": 1}
+    txt = _run_cli(["trace-parse", str(zip_path)])
+    assert "Network methods" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1633,6 +1701,9 @@ def _run_standalone() -> int:
         test_trace_parse_playwright_failure_categories,
         test_complexity_coverage_annotation,
         test_error_triage_failure_timeline,
+        test_diff_impact_confidence_labels,
+        test_imports_cycle_depth_heatmap,
+        test_trace_parse_network_method_status,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
