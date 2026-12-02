@@ -62,6 +62,14 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 
 Stale-snapshot detection: `SHA256SUMS.txt` pins the exact bytes of `cola-manifest-snapshot.json`. If a manifest/tool change is not re-emitted, the digest recorded in `SHA256SUMS.txt` will no longer match the on-disk snapshot — re-emit and regenerate the checksum after every generator/manifest change; do not treat an old `SHA256SUMS.txt` as valid just because it exists.
 
+### Combined human-readable audit view (`--report-summary`)
+
+Reads the four reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json` + `SHA256SUMS.txt`) from `--report-dir` (default `artifacts`) and prints one PASS/FAIL line per check; exit code is nonzero if any check fails or a report is missing/stale:
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts"
+```
+
 ### Audit prompt/token consistency (`--check-prompts`)
 
 ```powershell

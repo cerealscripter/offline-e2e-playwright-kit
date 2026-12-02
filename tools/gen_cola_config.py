@@ -735,6 +735,79 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
     return items
 
 
+def summarize_reports(report_dir: Path) -> dict[str, object]:
+    """Combine existing JSON audit reports into one local-only summary."""
+    report_dir = Path(report_dir)
+    files = {
+        "verify": report_dir / "cola-verify.json",
+        "prompts": report_dir / "cola-prompts.json",
+        "drift": report_dir / "cola-drift.json",
+        "manifest": report_dir / "cola-manifest-snapshot.json",
+    }
+    result: dict[str, object] = {}
+    ok = True
+
+    def load(name: str) -> dict | list | None:
+        path = files[name]
+        if not path.exists():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            return None
+
+    verify = load("verify")
+    if isinstance(verify, dict):
+        verify_ok = bool(verify.get("ok")) and verify.get("status") == "verified"
+        result["verify"] = {
+            "ok": verify_ok,
+            "detail": f"{verify.get('tools', '?')} tools, {verify.get('keys', '?')} keys",
+        }
+    else:
+        verify_ok = False
+        result["verify"] = {"ok": False, "detail": "missing or invalid"}
+    ok = ok and verify_ok
+
+    prompts = load("prompts")
+    if isinstance(prompts, dict):
+        prompts_ok = bool(prompts.get("ok"))
+        violations = prompts.get("total_violations", len(prompts.get("violations", [])))
+        result["prompts"] = {"ok": prompts_ok, "detail": f"{violations} violations"}
+    else:
+        prompts_ok = False
+        result["prompts"] = {"ok": False, "detail": "missing or invalid"}
+    ok = ok and prompts_ok
+
+    drift = load("drift")
+    if isinstance(drift, dict):
+        drift_ok = bool(drift.get("ok"))
+        result["drift"] = {"ok": drift_ok, "detail": f"{drift.get('total_drift', '?')} drift entries"}
+    else:
+        drift_ok = False
+        result["drift"] = {"ok": False, "detail": "missing or invalid"}
+    ok = ok and drift_ok
+
+    manifest = load("manifest")
+    checksum_file = report_dir / "SHA256SUMS.txt"
+    digest_ok = False
+    if checksum_file.exists() and isinstance(manifest, list):
+        stored = {}
+        for line in checksum_file.read_text(encoding="utf-8").splitlines():
+            if "  " in line:
+                digest, name = line.split("  ", 1)
+                stored[name.strip()] = digest.strip()
+        actual = hashlib.sha256(files["manifest"].read_bytes()).hexdigest()
+        digest_ok = stored.get("cola-manifest-snapshot.json") == actual
+    manifest_ok = isinstance(manifest, list) and bool(manifest) and digest_ok
+    result["manifest"] = {
+        "ok": manifest_ok,
+        "detail": f"{len(manifest) if isinstance(manifest, list) else '?'} tools, digest {'ok' if digest_ok else 'missing/stale'}",
+    }
+    ok = ok and manifest_ok
+
+    return {"ok": ok, "report_dir": str(report_dir), "checks": result}
+
+
 def clean_audit_dir(directory: Path) -> list[str]:
     """Remove only stale *.json and SHA256SUMS.txt from an audit output dir."""
     directory = Path(directory)
@@ -1259,6 +1332,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="Actually mutate git config for --install/--uninstall")
     ap.add_argument("--global-config-file", type=Path, default=None, help="Override target gitconfig file for --install/--uninstall")
     ap.add_argument("--emit-manifest", type=Path, default=None, help="Write deterministic JSON snapshot of resolved tools and exit")
+    ap.add_argument("--report-summary", action="store_true", help="Combine existing JSON audit reports into one human-readable view")
+    ap.add_argument("--report-dir", type=Path, default=REPO_ROOT / "artifacts", help="Directory holding audit JSON reports for --report-summary")
     ap.add_argument("--dump-manifest", action="store_true", help="Print manifest JSON and exit")
     ap.add_argument("--list-actions", action="store_true", help="Print one line per action (name + module.subcommand) and exit")
     ap.add_argument("--json", action="store_true", help="Emit summary as JSON")
@@ -1268,6 +1343,18 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("Choose either --install or --uninstall, not both.")
 
     token = args.portable_token or DEFAULT_PORTABLE_TOKEN
+
+    if args.report_summary:
+        summary = summarize_reports(args.report_dir)
+        if args.json:
+            print(json.dumps(summary, indent=2))
+        else:
+            print(f"[gen-cola-config] combined audit summary ({summary['report_dir']})")
+            for name, check in summary["checks"].items():
+                status = "PASS" if check["ok"] else "FAIL"
+                print(f"  {name:8s} {status:4s} {check['detail']}")
+        return 0 if summary["ok"] else 1
+
     cleaned: list[str] = []
     if (args.json_out or args.emit_manifest) and args.clean_audit_dir:
         target_dir = args.json_out.parent if args.json_out else args.emit_manifest.parent

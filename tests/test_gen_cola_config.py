@@ -436,6 +436,65 @@ def test_python_path_absolute_venv(tmp_path: Path) -> None:
     )
 
 
+def test_report_summary_all_ok(tmp_path: Path) -> None:
+    snapshot = tmp_path / "cola-manifest-snapshot.json"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--emit-manifest", str(snapshot), "--checksum-manifest"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    (tmp_path / "cola-verify.json").write_text(
+        json.dumps({"ok": True, "status": "verified", "tools": 48, "keys": 165}), encoding="utf-8"
+    )
+    (tmp_path / "cola-prompts.json").write_text(
+        json.dumps({"ok": True, "tools": 48, "total_violations": 0, "violations": [], "counts": {}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "cola-drift.json").write_text(
+        json.dumps({"ok": True, "tools": 48, "total_drift": 0, "configured": {}, "parser": {}}),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(tmp_path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    out = proc.stdout
+    assert out.count("PASS") == 4
+    assert "48 tools, 165 keys" in out
+    assert "0 violations" in out
+    assert "0 drift entries" in out
+
+
+def test_report_summary_detects_failed_report(tmp_path: Path) -> None:
+    snapshot = tmp_path / "cola-manifest-snapshot.json"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--emit-manifest", str(snapshot), "--checksum-manifest"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    (tmp_path / "cola-verify.json").write_text(
+        json.dumps({"ok": True, "status": "verified", "tools": 48, "keys": 165}), encoding="utf-8"
+    )
+    (tmp_path / "cola-prompts.json").write_text(
+        json.dumps({"ok": False, "tools": 48, "total_violations": 1,
+                    "violations": ["Debug/Git/Broken: missing token"]}),
+        encoding="utf-8",
+    )
+    (tmp_path / "cola-drift.json").write_text(
+        json.dumps({"ok": True, "tools": 48, "total_drift": 0}), encoding="utf-8"
+    )
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(tmp_path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "FAIL" in proc.stdout
+    assert "1 violations" in proc.stdout
+    assert proc.stdout.count("PASS") == 3
+
+
 def test_emit_manifest_deterministic_ordering(tmp_path: Path) -> None:
     first = tmp_path / "first.json"
     second = tmp_path / "second.json"
