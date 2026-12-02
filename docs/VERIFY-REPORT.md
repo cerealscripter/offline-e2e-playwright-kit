@@ -99,3 +99,25 @@ Continue persistent rounds: re-run checks 1-8, re-run both standalone test files
 ## NEXT (round 3)
 
 Re-run the full battery at the then-current HEAD; specifically re-check `test_gen_cola_config.py` 12/12, `test_debugkit.py` 10/10, `DIRNAME` code capture, 48-tool round-trip, manifest SHA-256, and push state. No fixes by this verifier; report only. Stop only on explicit human STOP.
+
+---
+
+# ROUND 3 SNAPSHOT — 2026-12-01 (HEAD 03a076b -> e2c8d99, in-flight edits)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction or data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report.
+
+| Check | Result | Exact command + output excerpt | Severity |
+|-------|--------|--------------------------------|----------|
+| 3-1 DIRNAME fix | **PASS (FIXED)** | `grep DIRNAME tools/cola_bridge.py` -> lines 4, 35, 37 (`"DIRNAME": os.environ.get("DIRNAME", "")`), 130. `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` with `RC=0`; env removed after | — |
+| 3-2 gitconfig parse + 57 cmds | PASS | `git config --file <f> --list` wrapper: `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shortcuts=0 ... bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shortcuts=48 ... bad=0 inline=0`; `TOTAL_CMDS= 57 PYTHON_ONLY= 57 SHELL_TOKEN_HITS= 0` | — |
+| 3-3 48 actions / 165 keys, no dupes | PASS | `dupnames=0 dupshorts=0`; `py -3 tools/gen_cola_config.py --verify-only --strict` -> `verified: 48 tools, 165 keys`, `RC=0` | — |
+| 3-4 py_compile | PASS | `py -3 -m py_compile` over all `.py` -> `PY_COMPILE_TOTAL=27 FAILS=0` (incl. uncommitted BUILD edits) | — |
+| 3-5 standalone tests | PASS (final) | `py -3 tests/test_gen_cola_config.py` -> `ALL 27 TESTS PASSED, RC=0`; `py -3 tests/test_debugkit.py` -> `Summary: 23/23 passed, 0 failed, RC=0` (expected 20 -> grew to 23) | — |
+| 3-6 audits | PASS | `--verify-only --strict`: `48 tools, 165 keys`, RC=0; `--check-prompts`: `0 violations (5 argprompt, 2 revprompt)`, RC=0; `--diff-manifest`: `manifest drift: 0 entries`, RC=0; `--checksum-manifest`: `generated: 48 tools, 165 keys`, RC=0 | — |
+| 3-7 XLSX / bundle / manifest | PASS | `SETUP.xlsx testzip= None sheets= 8` (both copies); `BUNDLE testzip= None entries= 13`; `MANIFEST entries= 9 MISMATCHES= []`; `SHA256SUMS_MATCH= True` | — |
+| 3-8 pytest collection | BLOCKED | `python -m pytest --collect-only -q` -> `No module named pytest`, `RC=1` (host has no pytest; no install attempted) | P2 |
+| 3-9 git sync | PASS | at 03a076b: `AHEAD_BEHIND= 0 0`, `REMOTE=https://github.com/cerealscripter/offline-e2e-playwright-kit.git`; at final check HEAD=e2c8d99 with in-flight ` M` files. No push by this verifier | — |
+
+**Attack / regression notes:** Round-2 P2 `DIRNAME` gap is CLOSED (3-1). Mid-round `test_debugkit.py` showed `Summary: 22/23 passed, 1 failed` (`test_trace_parse_validation_and_action_timing: AssertionError: `); isolated direct call returned `DIRECT CALL: PASS` and immediate re-run returned `23/23 passed, RC=0` — classified as in-flight edit transient (builder actively rewriting `tools/debugkit.py`), not a residual defect. UTF-8 BOM in `tests/test_gen_cola_config.py` remains compile-safe (27/27) but requires `utf-8-sig` for naive AST parsing (P2, unchanged).
+
+**NEXT:** re-run battery each round; watch DIRNAME capture, 27/23 test counts, 48/165 round-trip, prompt/drift audits, manifest SHA-256, and push state. Stop only on explicit human STOP.
