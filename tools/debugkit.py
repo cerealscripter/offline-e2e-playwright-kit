@@ -2694,9 +2694,33 @@ def analyze_error_triage(
     junit_path: Path,
     top: int = 10,
     compare_path: Path | None = None,
+    coverage_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Triage a report, optionally comparing root-cause counts with a baseline report."""
+    """Triage a report, optionally comparing root-cause counts and correlating coverage."""
     data = _analyze_error_triage_single(junit_path, top=top)
+    if coverage_path is not None and coverage_path.exists():
+        cov_hints: list[dict[str, Any]] = []
+        try:
+            cov = _parse_coverage_xml_dict(coverage_path)
+            by_file = {f["file"]: f["line_rate_pct"] for f in cov.get("files", [])}
+            failing = sorted({
+                t for rc in data.get("all_root_causes", []) for t in rc.get("tests", [])
+            })
+            for test in failing:
+                module = test.split("::", 1)[0].replace(".", "/")
+                candidates = [
+                    rate for name, rate in by_file.items()
+                    if name == module + ".py" or name.endswith("/" + module + ".py")
+                ]
+                if candidates and min(candidates) < 80.0:
+                    cov_hints.append({
+                        "test": test,
+                        "source_candidate": module + ".py",
+                        "line_rate_pct": min(candidates),
+                    })
+        except (ValueError, OSError, ET.ParseError):
+            cov_hints = []
+        data["coverage_hints"] = cov_hints
     if compare_path is None:
         return data
 
@@ -2823,6 +2847,10 @@ def format_error_triage(data: dict[str, Any]) -> str:
             lines.append(f"  flaky hints: {', '.join(comp['flaky_hints'][:10])}")
         if comp.get("retry_markers"):
             lines.append(f"  retry markers: {comp['retry_markers']}")
+    if data.get("coverage_hints"):
+        lines.append("Coverage-correlation hints (failing test source under 80%):")
+        for h in data["coverage_hints"][:10]:
+            lines.append(f"  - {h['test']}: {h['source_candidate']} at {h['line_rate_pct']}%")
     return "\n".join(lines)
 
 
@@ -3402,6 +3430,45 @@ def analyze_env_diag(repo: Path) -> dict[str, Any]:
         "E2E_BASE_REF",
         "NO_COLOR",
     )
+    offline_env = {k: os.environ.get(k) for k in env_keys}
+    posture: list[dict[str, str]] = []
+
+    def add_check(name: str, ok: bool, detail: str) -> None:
+        posture.append({"check": name, "status": "PASS" if ok else "WARN", "detail": detail})
+
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        val = os.environ.get(var)
+        if not val:
+            add_check(var, True, "unset")
+            continue
+        match = _URL_RE.search(val)
+        host = match.group(1).split(":", 1)[0].strip("[]").lower() if match else val.lower()
+        add_check(var, _is_loopback_host(host), f"proxy host {host!r}" + ("" if _is_loopback_host(host) else " (external proxy would break airgap)"))
+
+    pw_skip = os.environ.get("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD")
+    add_check(
+        "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD",
+        pw_skip == "1",
+        f"value={pw_skip!r}" + ("" if pw_skip == "1" else " (set to 1 to block browser downloads)"),
+    )
+    pip_no_index = os.environ.get("PIP_NO_INDEX")
+    add_check(
+        "PIP_NO_INDEX",
+        pip_no_index == "1",
+        f"value={pip_no_index!r}" + ("" if pip_no_index == "1" else " (set to 1 to block package downloads)"),
+    )
+    no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    external_no_proxy = sorted({
+        entry.strip().lower()
+        for entry in no_proxy.split(",")
+        if entry.strip() and not _is_loopback_host(entry.strip().strip("[]"))
+    })
+    add_check(
+        "NO_PROXY",
+        not external_no_proxy,
+        f"external entries={external_no_proxy}" if external_no_proxy else "loopback-only or unset",
+    )
+
     return {
         "command": "env-diag",
         "python_version": sys.version.split()[0],
@@ -3413,7 +3480,8 @@ def analyze_env_diag(repo: Path) -> dict[str, Any]:
         "cola_ops_dir": str(ops_dir),
         "temp_dir": str(temp_dir),
         "cwd": str(Path.cwd()),
-        "offline_env": {k: os.environ.get(k) for k in env_keys},
+        "offline_env": offline_env,
+        "offline_posture": posture,
     }
 
 
@@ -3427,6 +3495,9 @@ def format_env_diag(data: dict[str, Any]) -> str:
     ]
     for k, v in sorted(data["offline_env"].items()):
         lines.append(f"  {k}={v!r}")
+    lines.append("Offline posture:")
+    for chk in data.get("offline_posture", []):
+        lines.append(f"  [{chk['status']}] {chk['check']}: {chk['detail']}")
     return "\n".join(lines)
 
 
@@ -3600,7 +3671,8 @@ def run_selftest() -> dict[str, Any]:
             ("diff-impact:risk", ["diff-impact", "v0.1.0", "--risk", "--repo", str(root)], "Symbol risk"),
             ("diff-impact", ["diff-impact", "v0.1.0", "--repo", str(root), "--write-ops"], "test_alpha.py"),
             ("offline-audit", ["offline-audit", str(root), "--write-ops", "--repo", str(root)], "Offline Readiness Audit:"),
-            ("env-diag", ["env-diag", "--repo", str(root), "--write-ops"], "Env Diagnostics:"),
+            ("env-diag", ["env-diag", "--repo", str(root), "--write-ops"], "Offline posture:"),
+            ("env-diag:posture", ["env-diag", "--repo", str(root), "--format", "json"], "offline_posture"),
         ]
 
         for label, argv, needle in checks:
@@ -3768,6 +3840,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_err.add_argument("junit_xml", help="Path to JUnit XML report.")
     p_err.add_argument("--top", type=int, default=10, help="Max root causes / slowest tests (default: 10).")
     p_err.add_argument("--compare", default=None, help="Baseline report to compare root-cause counts against.")
+    p_err.add_argument("--coverage", default=None, help="Optional Cobertura coverage.xml for failing-test coverage hints.")
 
     p_dif = sub.add_parser("diff-impact", parents=[sub_common], help="Map git diff changed Python symbols to referencing tests.")
     p_dif.add_argument("base", nargs="?", default="HEAD~1", help="Base git ref (default: HEAD~1).")
@@ -3871,7 +3944,12 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "error-triage":
             jpath = Path(args.junit_xml)
             baseline = Path(args.compare) if args.compare else None
-            payload = analyze_error_triage(jpath, top=args.top, compare_path=baseline)
+            payload = analyze_error_triage(
+                jpath,
+                top=args.top,
+                compare_path=baseline,
+                coverage_path=Path(args.coverage) if args.coverage else None,
+            )
             _emit_result(args, payload, format_error_triage, Path(args.repo) if args.repo else jpath)
             return 0
 

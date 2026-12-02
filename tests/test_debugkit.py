@@ -1063,6 +1063,57 @@ def test_trace_parse_profile_option(tmp_path: Path):
     assert "Action profile (top slowest)" in txt.stdout
 
 
+def test_env_diag_offline_posture(tmp_path: Path):
+    import os
+    saved = {k: os.environ.get(k) for k in ("HTTP_PROXY", "PIP_NO_INDEX", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "NO_PROXY")}
+    try:
+        os.environ["HTTP_PROXY"] = "http://proxy.example.invalid:8080"
+        os.environ["PIP_NO_INDEX"] = "1"
+        os.environ["PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD"] = "1"
+        os.environ["NO_PROXY"] = "localhost,127.0.0.1,::1"
+        proc = _run_cli(["env-diag", "--format", "json"])
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    assert proc.returncode == 0
+    posture = {p["check"]: p for p in json.loads(proc.stdout)["offline_posture"]}
+    assert posture["HTTP_PROXY"]["status"] == "WARN"
+    assert posture["PIP_NO_INDEX"]["status"] == "PASS"
+    assert posture["PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD"]["status"] == "PASS"
+    assert posture["NO_PROXY"]["status"] == "PASS"
+
+
+def test_error_triage_coverage_hints(tmp_path: Path):
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        '<testsuite name="s" tests="1" failures="1" errors="0" time="0.1">'
+        '  <testcase classname="tests.test_a" name="test_fail" time="0.1">'
+        '    <failure type="AssertionError" message="boom">tb</failure>'
+        '  </testcase></testsuite>',
+        encoding="utf-8",
+    )
+    cov = tmp_path / "coverage.xml"
+    cov.write_text(
+        '<coverage line-rate="0.2" branch-rate="0"><packages><package name="p"><classes>'
+        '<class name="a" filename="tests/test_a.py" line-rate="0.2" branch-rate="0">'
+        '<lines><line number="1" hits="1"/><line number="2" hits="0"/></lines>'
+        '</class></classes></package></packages></coverage>',
+        encoding="utf-8",
+    )
+    proc = _run_cli([
+        "error-triage", str(junit), "--coverage", str(cov), "--format", "json",
+    ])
+    assert proc.returncode == 0
+    hints = json.loads(proc.stdout)["coverage_hints"]
+    assert any(h["test"] == "tests.test_a::test_fail" for h in hints), hints
+
+    txt = _run_cli(["error-triage", str(junit), "--coverage", str(cov)])
+    assert "Coverage-correlation hints" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1121,6 +1172,8 @@ def _run_standalone() -> int:
         test_ast_summary_cycle_risk_imports,
         test_diff_impact_coverage_gaps,
         test_trace_parse_profile_option,
+        test_env_diag_offline_posture,
+        test_error_triage_coverage_hints,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
