@@ -624,6 +624,48 @@ def test_diff_impact_reexports_and_fixture_injection(tmp_path: Path):
     assert "src/api.py" in via["matched_changed_files"], via
 
 
+def test_error_triage_compare_and_log_durations(tmp_path: Path):
+    def make_report(path: Path, msg: str, secs: float) -> None:
+        path.write_text(
+            f'<testsuite name="s" tests="1" failures="1" errors="0" time="{secs}">'
+            f'  <testcase classname="t" name="test_x" time="{secs}">'
+            f'    <failure type="AssertionError" message="{msg}">tb</failure>'
+            f'  </testcase></testsuite>',
+            encoding="utf-8",
+        )
+
+    baseline = tmp_path / "baseline.xml"
+    current = tmp_path / "current.xml"
+    make_report(baseline, "old failure", 0.1)
+    make_report(current, "old failure", 0.1)
+    current.write_text(
+        current.read_text(encoding="utf-8").replace(
+            "</testsuite>",
+            '  <testcase classname="t" name="test_y" time="0.9">'
+            '    <failure type="TimeoutError" message="new timeout">tb</failure>'
+            '  </testcase></testsuite>',
+        ),
+        encoding="utf-8",
+    )
+    proc = _run_cli(["error-triage", str(current), "--compare", str(baseline), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    comp = data["comparison"]
+    assert comp["regressed_count"] >= 1
+    assert any(d["status"] == "new" and "TimeoutError" in d["type"] for d in comp["deltas"])
+
+    log = tmp_path / "pytest.log"
+    log.write_text(
+        "0.92s call tests/test_x.py::test_slow\n"
+        "0.10s call tests/test_x.py::test_fast\n",
+        encoding="utf-8",
+    )
+    lp = _run_cli(["error-triage", str(log), "--format", "json"])
+    assert lp.returncode == 0
+    ld = json.loads(lp.stdout)
+    assert ld["slowest_tests"][0]["test"] == "tests/test_x.py::test_slow"
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -665,6 +707,7 @@ def _run_standalone() -> int:
         test_complexity_nesting_and_file_hotspots,
         test_git_forensics_ownership_cadence_extensions,
         test_trace_parse_git_trace2,
+        test_error_triage_compare_and_log_durations,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

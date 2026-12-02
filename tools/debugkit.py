@@ -2134,7 +2134,10 @@ def _normalize_error_message(msg: str) -> str:
     return norm[:160] or "<no-message>"
 
 
-def analyze_error_triage(junit_path: Path, top: int = 10) -> dict[str, Any]:
+_PYTEST_DURATION_RE = re.compile(r"^\s*(?P<secs>\d+(?:\.\d+)?)s\s+(?:call|setup|teardown)\s+(?P<test>\S+)")
+
+
+def _analyze_error_triage_single(junit_path: Path, top: int = 10) -> dict[str, Any]:
     if not junit_path.exists():
         raise FileNotFoundError(f"Report file does not exist: {junit_path}")
     raw = junit_path.read_text(encoding="utf-8", errors="replace")
@@ -2143,6 +2146,7 @@ def analyze_error_triage(junit_path: Path, top: int = 10) -> dict[str, Any]:
 
     # Support pytest.log triage when a .log / non-XML text file is provided
     stripped = raw.lstrip()
+    text_lines = raw.splitlines()
     if junit_path.suffix.lower() != ".xml" and not stripped.startswith("<"):
         log_data = _parse_pytest_log_dict(junit_path)
         root_causes = [
@@ -2165,6 +2169,16 @@ def analyze_error_triage(junit_path: Path, top: int = 10) -> dict[str, Any]:
             for w in log_data["warning_frequency"]
         ]
         root_causes.sort(key=lambda g: (-g["count"], g["type"], g["normalized_message"]))
+        slowest: list[dict[str, Any]] = []
+        for line in text_lines:
+            m = _PYTEST_DURATION_RE.match(line)
+            if m:
+                try:
+                    secs = float(m.group("secs"))
+                except ValueError:
+                    continue
+                slowest.append({"test": m.group("test"), "time": secs})
+        slowest.sort(key=lambda c: (-c["time"], c["test"]))
         return {
             "command": "error-triage",
             "source_kind": "pytest-log",
@@ -2178,13 +2192,24 @@ def analyze_error_triage(junit_path: Path, top: int = 10) -> dict[str, Any]:
             "warning_frequency": log_data["warning_frequency"][:top],
             "error_frequency": log_data["error_frequency"][:top],
             "root_causes": root_causes[:top],
-            "slowest_tests": [],
+            "all_root_causes": root_causes,
+            "slowest_tests": slowest[:top],
         }
 
     root = ET.fromstring(raw)
     if root.tag == "coverage":
         cov_data = _parse_coverage_xml_dict(junit_path)
         worst = cov_data["worst_covered_files"][:top]
+        cov_root_causes = [
+            {
+                "type": "LowCoverage",
+                "normalized_message": f"{f['line_rate_pct']}% covered ({f['missed_count']} missed lines)",
+                "sample_message": f["file"],
+                "count": f["missed_count"],
+                "tests": [f["file"]],
+            }
+            for f in cov_data["worst_covered_files"]
+        ]
         return {
             "command": "error-triage",
             "source_kind": "coverage-xml",
@@ -2196,16 +2221,8 @@ def analyze_error_triage(junit_path: Path, top: int = 10) -> dict[str, Any]:
                 "unique_root_causes": len(worst),
             },
             "coverage_summary": cov_data["summary"],
-            "root_causes": [
-                {
-                    "type": "LowCoverage",
-                    "normalized_message": f"{f['line_rate_pct']}% covered ({f['missed_count']} missed lines)",
-                    "sample_message": f["file"],
-                    "count": f["missed_count"],
-                    "tests": [f["file"]],
-                }
-                for f in worst
-            ],
+            "root_causes": cov_root_causes[:top],
+            "all_root_causes": cov_root_causes,
             "slowest_tests": [],
         }
 
@@ -2264,8 +2281,61 @@ def analyze_error_triage(junit_path: Path, top: int = 10) -> dict[str, Any]:
             "unique_root_causes": len(root_causes),
         },
         "root_causes": root_causes[:top],
+        "all_root_causes": root_causes,
         "slowest_tests": slowest,
     }
+
+
+def analyze_error_triage(
+    junit_path: Path,
+    top: int = 10,
+    compare_path: Path | None = None,
+) -> dict[str, Any]:
+    """Triage a report, optionally comparing root-cause counts with a baseline report."""
+    data = _analyze_error_triage_single(junit_path, top=top)
+    if compare_path is None:
+        return data
+
+    baseline = _analyze_error_triage_single(compare_path, top=top)
+    baseline_counts = {
+        (r["type"], r["normalized_message"]): r["count"]
+        for r in baseline.get("all_root_causes", [])
+    }
+    current_counts = {
+        (r["type"], r["normalized_message"]): r["count"]
+        for r in data.get("all_root_causes", [])
+    }
+    deltas: list[dict[str, Any]] = []
+    for key in sorted(set(current_counts) | set(baseline_counts)):
+        cur = current_counts.get(key, 0)
+        prev = baseline_counts.get(key, 0)
+        if cur == prev:
+            continue
+        rtype, msg = key
+        if prev == 0:
+            status = "new"
+        elif cur == 0:
+            status = "resolved"
+        elif cur > prev:
+            status = "regressed"
+        else:
+            status = "improved"
+        deltas.append({
+            "type": rtype,
+            "normalized_message": msg,
+            "current": cur,
+            "baseline": prev,
+            "delta": cur - prev,
+            "status": status,
+        })
+    deltas.sort(key=lambda d: (-d["delta"], d["type"], d["normalized_message"]))
+    data["comparison"] = {
+        "baseline": str(compare_path),
+        "regressed_count": sum(1 for d in deltas if d["status"] in ("new", "regressed")),
+        "resolved_count": sum(1 for d in deltas if d["status"] in ("resolved", "improved")),
+        "deltas": deltas,
+    }
+    return data
 
 
 def format_error_triage(data: dict[str, Any]) -> str:
@@ -2292,6 +2362,14 @@ def format_error_triage(data: dict[str, Any]) -> str:
     lines.append("Slowest tests:")
     for sc in data["slowest_tests"]:
         lines.append(f"  - {sc['time']:>7.3f}s  {sc['test']}")
+    comp = data.get("comparison")
+    if comp:
+        lines.append(
+            f"Comparison vs {comp['baseline']}: "
+            f"regressed/new={comp['regressed_count']} resolved/improved={comp['resolved_count']}"
+        )
+        for d in comp["deltas"][:10]:
+            lines.append(f"  {d['status']:>9} {d['current']} vs {d['baseline']} [{d['type']}] {d['normalized_message']}")
     return "\n".join(lines)
 
 
@@ -2919,6 +2997,7 @@ def run_selftest() -> dict[str, Any]:
             ("trace-parse:log", ["trace-parse", str(pytest_log), "--repo", str(root)], "pytest-log"),
             ("error-triage", ["error-triage", str(junit_xml), "--write-ops", "--repo", str(root)], "AssertionError"),
             ("error-triage:log", ["error-triage", str(pytest_log), "--repo", str(root)], "DeprecationWarning"),
+            ("error-triage:compare", ["error-triage", str(junit_xml), "--compare", str(junit_xml), "--repo", str(root)], "Comparison vs"),
             ("diff-impact", ["diff-impact", "v0.1.0", "--repo", str(root), "--write-ops"], "test_alpha.py"),
             ("offline-audit", ["offline-audit", str(root), "--write-ops", "--repo", str(root)], "Offline Readiness Audit:"),
             ("env-diag", ["env-diag", "--repo", str(root), "--write-ops"], "Env Diagnostics:"),
@@ -3079,6 +3158,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_err = sub.add_parser("error-triage", parents=[sub_common], help="Group JUnit XML failures/errors by root cause and rank slowest tests.")
     p_err.add_argument("junit_xml", help="Path to JUnit XML report.")
     p_err.add_argument("--top", type=int, default=10, help="Max root causes / slowest tests (default: 10).")
+    p_err.add_argument("--compare", default=None, help="Baseline report to compare root-cause counts against.")
 
     p_dif = sub.add_parser("diff-impact", parents=[sub_common], help="Map git diff changed Python symbols to referencing tests.")
     p_dif.add_argument("base", nargs="?", default="HEAD~1", help="Base git ref (default: HEAD~1).")
@@ -3168,7 +3248,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "error-triage":
             jpath = Path(args.junit_xml)
-            payload = analyze_error_triage(jpath, top=args.top)
+            baseline = Path(args.compare) if args.compare else None
+            payload = analyze_error_triage(jpath, top=args.top, compare_path=baseline)
             _emit_result(args, payload, format_error_triage, Path(args.repo) if args.repo else jpath)
             return 0
 
