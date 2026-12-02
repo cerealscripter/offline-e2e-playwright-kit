@@ -112,6 +112,13 @@ Strict-mode opt-outs for missing optional artifacts (both are informational only
 | --- | --- | --- |
 | `--allow-missing-snapshot` | `cola-emitted-snapshot.json` | strict fails if missing |
 | `--allow-missing-modules` | `cola-modules.json` | strict fails if missing |
+| `--require-all` | none — maximum rigor; enables strict gating for all 6 checks and overrides both opt-outs | off |
+
+Maximum-rigor CI one-liner:
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --require-all
+```
 
 ```powershell
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --summary-strict --allow-missing-snapshot --allow-missing-modules

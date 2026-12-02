@@ -1529,6 +1529,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--summary-strict", action="store_true", help="With --report-summary, fail on stale/missing optional artifacts (cola-modules.json, cola-emitted-snapshot.json)")
     ap.add_argument("--allow-missing-snapshot", action="store_true", help="With --summary-strict, permit a missing cola-emitted-snapshot.json")
     ap.add_argument("--allow-missing-modules", action="store_true", help="With --summary-strict, permit a missing cola-modules.json")
+    ap.add_argument("--require-all", action="store_true", help="Maximum rigor: gate all 6 summary checks, ignore --allow-missing-* opt-outs")
     ap.add_argument("--bootstrap-reports", type=Path, default=None, help="Run all audits with --json-out into a directory, then write SHA256SUMS.txt")
     ap.add_argument("--report-dir", type=Path, default=REPO_ROOT / "artifacts", help="Directory holding audit JSON reports for --report-summary")
     ap.add_argument("--dump-manifest", action="store_true", help="Print manifest JSON and exit")
@@ -1572,12 +1573,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if boot["ok"] else 1
 
     if args.report_summary:
+        strict_optional = args.summary_strict or args.require_all
+        allow_snapshot = args.allow_missing_snapshot and not args.require_all
+        allow_modules = args.allow_missing_modules and not args.require_all
         summary = summarize_reports(
             args.report_dir,
-            strict_optional=args.summary_strict,
-            allow_missing_snapshot=args.allow_missing_snapshot,
-            allow_missing_modules=args.allow_missing_modules,
+            strict_optional=strict_optional,
+            allow_missing_snapshot=allow_snapshot,
+            allow_missing_modules=allow_modules,
         )
+        summary["require_all"] = args.require_all
         if args.json_out:
             write_json_artifact(args.json_out, summary)
             if args.checksum_manifest:

@@ -621,6 +621,58 @@ def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
     assert summary.stdout.count("PASS") == 6
 
 
+def test_require_all_fails_on_missing_or_stale_optional_artifacts(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    # Missing emitted snapshot alone must fail under --require-all
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--require-all", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "emitted  FAIL" in proc.stdout
+
+    # --require-all overrides --allow-missing-* opt-outs
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--require-all", "--allow-missing-snapshot", "--allow-missing-modules",
+         "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+
+
+def test_require_all_passes_on_complete_fresh_bootstrap(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--emit-manifest", str(report_dir / "cola-emitted-snapshot.json")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    out = report_dir / "cola-summary.json"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--require-all", "--report-dir", str(report_dir),
+         "--json-out", str(out)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.stdout.count("PASS") == 6
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["require_all"] is True
+    assert payload["ok"] is True
+    assert all(check["ok"] for check in payload["checks"].values())
+
+
 def test_strict_fails_on_missing_modules_by_default(tmp_path: Path) -> None:
     _prepare_reports(tmp_path)
     (tmp_path / "cola-modules.json").unlink()
