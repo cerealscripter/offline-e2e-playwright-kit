@@ -1,0 +1,49 @@
+# Git Cola -> E2E automation actions (Chrome for Testing, offline, Python-only).
+# Install: git config --global --add include.path "<absolute path to this file>"
+# Every cmd is Python-only and double-quoted; inner quotes escaped. No sh/awk/sed.
+
+# --- Run ---
+[guitool "E2E/Run/Full Suite"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/cola_bridge.py\" e2e-run"
+    background = true
+    title = Run full offline E2E suite
+
+[guitool "E2E/Run/Smoke"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/cola_bridge.py\" e2e-smoke"
+    background = true
+    title = Run smoke tests
+
+[guitool "E2E/Run/Selected File"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/cola_bridge.py\" e2e-file"
+    needsfile = true
+    title = E2E tests for selected file
+
+# --- Changed code ---
+[guitool "E2E/Changed/Audit Branch"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/cola_bridge.py\" e2e-changed"
+    argprompt = Base ref (e.g. HEAD~1 or origin/main)
+    title = Audit changed code
+
+# --- Chrome ---
+[guitool "E2E/Chrome/Probe CDP"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/cola_bridge.py\" cdp-probe"
+    title = Probe offline Chrome CDP
+
+[guitool "E2E/Chrome/Playwright via CDP"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/cola_bridge.py\" cdp-playwright"
+    background = true
+    title = Playwright smoke via CDP
+
+# --- Report ---
+[guitool "E2E/Report/Open in Chrome"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/cola_bridge.py\" open-report"
+    title = Open HTML report
+
+# --- Debug ---
+[guitool "E2E/Debug/Show Env"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/cola_bridge.py\" status"
+    title = Show Git Cola injected env
+
+[guitool "E2E/Debug/Git Trace"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/cola_bridge.py\" trace"
+    title = Capture git trace

@@ -1,4 +1,7 @@
-# Offline Playwright + pytest E2E kit for an airgapped Linux VM (system Chrome)
+# Offline Playwright + pytest E2E kit (Chrome for Testing)
+
+> **Git Cola integration:** see [docs/GIT-COLA-AUTOMATION.md](docs/GIT-COLA-AUTOMATION.md) — launch any Playwright/Puppeteer/pytest flow from Git Cola's Actions menu via `tools/cola_bridge.py` and the included `cola-e2e.gitconfig`.
+
 
 This kit is designed for a **network-isolated x86-64 Linux VM/container** with a locally installed Google Chrome. It uses **no public internet at runtime**, downloads nothing during tests, and uses only Python + `git` + Chrome. No `curl`, `wget`, `jq`, `awk`, `sed`, `grep`, `sh`, `make`, or Node tooling is required inside the VM.
 
