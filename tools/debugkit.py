@@ -1011,14 +1011,38 @@ def format_imports(data: dict[str, Any]) -> str:
 def _extract_all_exports(tree: ast.Module) -> set[str]:
     exported: set[str] = set()
     for node in tree.body:
+        elements: list[ast.AST] = []
         if isinstance(node, ast.Assign):
-            for tgt in node.targets:
-                if isinstance(tgt, ast.Name) and tgt.id == "__all__":
-                    if isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
-                        for elt in node.value.elts:
-                            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
-                                exported.add(elt.value)
+            elements = [node.value]
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__":
+            elements = [node.value]
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+            call = node.value
+            if (
+                isinstance(call.func, ast.Attribute)
+                and call.func.attr in ("append", "extend")
+                and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == "__all__"
+            ):
+                elements = list(call.args)
+        for elem in elements:
+            if isinstance(elem, (ast.List, ast.Tuple, ast.Set)):
+                for elt in elem.elts:
+                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                        exported.add(elt.value)
+            elif isinstance(elem, ast.Constant) and isinstance(elem.value, str):
+                exported.add(elem.value)
     return exported
+
+
+def _is_overload_decorator(dec: ast.AST) -> bool:
+    if isinstance(dec, ast.Call):
+        dec = dec.func
+    if isinstance(dec, ast.Name):
+        return dec.id == "overload"
+    if isinstance(dec, ast.Attribute):
+        return dec.attr == "overload" and isinstance(dec.value, ast.Name) and dec.value.id in ("typing", "t")
+    return False
 
 
 def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any]:
@@ -1047,6 +1071,7 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
                     else ("async_function" if isinstance(node, ast.AsyncFunctionDef) else "function")
                 )
                 has_decorators = bool(node.decorator_list)
+                is_overload = any(_is_overload_decorator(d) for d in node.decorator_list)
                 is_dunder = node.name.startswith("__") and node.name.endswith("__")
                 is_test_fn = node.name.startswith("test_") or node.name.startswith("Test")
                 exempt = (
@@ -1054,6 +1079,7 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
                     or node.name in DEADCODE_EXEMPT_NAMES
                     or node.name in exports
                     or has_decorators
+                    or is_overload
                     or (is_test_fn and is_test_file and not include_tests)
                 )
                 definitions.append({
@@ -1073,6 +1099,15 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
                 referenced_names.add(node.name.split(".")[-1])
                 if node.asname:
                     referenced_names.add(node.asname)
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in ("getattr", "setattr", "delattr", "hasattr")
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+            ):
+                referenced_names.add(node.args[1].value)
 
     # Also treat `from mod import sym` `names` as references
     for fpath in py_files:
@@ -2713,7 +2748,20 @@ def format_diff_impact(data: dict[str, Any]) -> str:
 
 
 _URL_RE = re.compile(r"https?://([A-Za-z0-9.\-:\[\]]+)(?:/[^\s\"'`<>)]*)?")
-_LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", "ip6-localhost"})
+
+
+def _is_loopback_host(host: str) -> bool:
+    h = host.strip("[]").lower()
+    if h in _LOOPBACK_HOSTS:
+        return True
+    if h == "::1" or h.startswith("::ffff:127."):
+        return True
+    if h.startswith("127.") or h == "localhost.localdomain":
+        return True
+    return False
+
+
 _CODE_CONFIG_EXTS: frozenset[str] = frozenset({
     ".py", ".sh", ".toml", ".json", ".yml", ".yaml", ".ini", ".cfg", ".gitconfig",
 })
@@ -2747,17 +2795,49 @@ def analyze_offline_audit(target: Path, include_docs: bool = False) -> dict[str,
             text = fp.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        seen_urls: set[str] = set()
+
+        def record_url(url: str, line_no: int) -> None:
+            m0 = _URL_RE.search(url)
+            if not m0:
+                return
+            host_port = m0.group(1).strip("[]")
+            host = host_port.split(":", 1)[0].lower()
+            if _is_loopback_host(host):
+                return
+            key = (url, line_no)
+            if key in seen_urls:
+                return
+            seen_urls.add(key)
+            url_findings.append({"file": rel, "line": line_no, "host": host, "url": url[:160]})
+
         for lineno, line in enumerate(text.splitlines(), 1):
             for m in _URL_RE.finditer(line):
-                host_port = m.group(1).strip("[]")
-                host = host_port.split(":", 1)[0].lower()
-                if host not in _LOOPBACK_HOSTS:
-                    url_findings.append({
-                        "file": rel,
-                        "line": lineno,
-                        "host": host,
-                        "url": m.group(0)[:160],
-                    })
+                record_url(m.group(0), lineno)
+
+        # AST pass: reconstruct f-strings / concatenated raw strings split across parts
+        if fp.suffix.lower() == ".py":
+            try:
+                py_tree = ast.parse(text, filename=str(fp))
+            except (SyntaxError, ValueError, RecursionError):
+                py_tree = None
+            if py_tree is not None:
+                for node in ast.walk(py_tree):
+                    if isinstance(node, ast.JoinedStr):
+                        pieces = [
+                            v.value for v in node.values
+                            if isinstance(v, ast.Constant) and isinstance(v.value, str)
+                        ]
+                        if pieces:
+                            record_url("".join(pieces), getattr(node, "lineno", 0))
+                    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+                        left = node.left
+                        right = node.right
+                        if (
+                            isinstance(left, ast.Constant) and isinstance(left.value, str)
+                            and isinstance(right, ast.Constant) and isinstance(right.value, str)
+                        ):
+                            record_url(left.value + right.value, getattr(node, "lineno", 0))
 
     # External import check on Python files
     imp_data = analyze_imports(target) if (target.is_dir() or target.suffix == ".py") else {"external": []}

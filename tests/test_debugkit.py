@@ -666,6 +666,53 @@ def test_error_triage_compare_and_log_durations(tmp_path: Path):
     assert ld["slowest_tests"][0]["test"] == "tests/test_x.py::test_slow"
 
 
+def test_deadcode_overload_getattr_and_all_reexports(tmp_path: Path):
+    (tmp_path / "api.py").write_text(
+        "from typing import overload\n\n"
+        "__all__ = ['public_fn']\n"
+        "__all__ += ['extra_fn']\n\n"
+        "@overload\n"
+        "def public_fn(x: int) -> int: ...\n\n"
+        "def public_fn(x):\n    return x\n\n"
+        "def extra_fn():\n    return 1\n\n"
+        "def dynamic_target():\n    return 2\n\n"
+        "def gone_fn():\n    return 3\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "caller.py").write_text(
+        "import api\nx = getattr(api, 'dynamic_target')\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["deadcode", str(tmp_path), "--format", "json"])
+    assert proc.returncode == 0
+    names = {u["name"] for u in json.loads(proc.stdout)["unreferenced"]}
+    assert "gone_fn" in names, names
+    assert "dynamic_target" not in names, names
+    assert "public_fn" not in names, names
+    assert "extra_fn" not in names, names
+
+
+def test_offline_audit_fstrings_gitconfig_and_loopback(tmp_path: Path):
+    (tmp_path / "cfg.py").write_text(
+        "BASE = 'http://127.0.0.2:4173'\n"
+        "F = f'https://fhost.invalid/api'\n"
+        "R = r'https://rawhost.invalid/x'\n"
+        "JOIN = 'https://joinedhost.invalid/' 'v1'\n"
+        "OK = 'http://[::1]:9222'\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "cola.gitconfig").write_text(
+        '[guitool "X"]\n\tcmd = python tool.py --url https://cmdhost.invalid/api\n',
+        encoding="utf-8",
+    )
+    proc = _run_cli(["offline-audit", str(tmp_path), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    hosts = set(data["non_loopback_hosts"])
+    assert {"fhost.invalid", "rawhost.invalid", "joinedhost.invalid", "cmdhost.invalid"} <= hosts, hosts
+    assert not ({'127.0.0.2', '::1'} & hosts), hosts
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -708,6 +755,8 @@ def _run_standalone() -> int:
         test_git_forensics_ownership_cadence_extensions,
         test_trace_parse_git_trace2,
         test_error_triage_compare_and_log_durations,
+        test_deadcode_overload_getattr_and_all_reexports,
+        test_offline_audit_fstrings_gitconfig_and_loopback,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
