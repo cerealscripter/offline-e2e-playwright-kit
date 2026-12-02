@@ -282,6 +282,40 @@ def _import_time_side_effects(tree: ast.Module) -> list[dict[str, Any]]:
     return effects
 
 
+def _cycle_risk_imports(tree: ast.Module) -> list[dict[str, Any]]:
+    """Imports hidden from a static top-level graph (lazy or conditional)."""
+    out: list[dict[str, Any]] = []
+
+    def visit(node: ast.AST, deferred: bool, context: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, True, f"function:{child.name}")
+            elif isinstance(child, (ast.If, ast.Try, ast.While, ast.For, ast.AsyncFor, ast.With, ast.AsyncWith)):
+                visit(child, True, type(child).__name__)
+            elif isinstance(child, ast.Import):
+                for alias in child.names:
+                    if deferred:
+                        out.append({
+                            "line": child.lineno,
+                            "module": alias.name,
+                            "context": context,
+                            "detail": f"deferred import {alias.name} in {context}",
+                        })
+            elif isinstance(child, ast.ImportFrom):
+                if deferred:
+                    out.append({
+                        "line": child.lineno,
+                        "module": child.module or "",
+                        "context": context,
+                        "detail": f"deferred from-import {(child.module or '.')} in {context}",
+                    })
+            else:
+                visit(child, deferred, context)
+
+    visit(tree, False, "module")
+    return sorted(out, key=lambda x: (x["line"], x["module"], x["context"]))
+
+
 def analyze_ast_summary(target: Path) -> dict[str, Any]:
     root, py_files, warnings = iter_python_files(target)
     totals = Counter({
@@ -298,6 +332,7 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
         "bare_excepts": 0,
         "broad_excepts": 0,
         "import_time_effects": 0,
+        "cycle_risk_imports": 0,
     })
     files_report: list[dict[str, Any]] = []
     flags: list[dict[str, Any]] = []
@@ -550,6 +585,16 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
                 "line": eff["line"],
                 "kind": eff["kind"],
                 "detail": eff["detail"],
+            })
+
+        cycle_imports = _cycle_risk_imports(parsed.tree)
+        totals["cycle_risk_imports"] += len(cycle_imports)
+        for ci in cycle_imports:
+            flags.append({
+                "file": parsed.rel_path,
+                "line": ci["line"],
+                "kind": "cycle-risk-import",
+                "detail": ci["detail"],
             })
 
         top_symbols.sort(key=lambda s: (s["line"], s["name"], s["kind"]))
@@ -1370,6 +1415,7 @@ def analyze_git_forensics(
     top: int = 15,
     stale_days: int = 90,
     trend_window: int = 10,
+    overlap: bool = False,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
@@ -1640,7 +1686,7 @@ def analyze_git_forensics(
             large_blobs.sort(key=lambda b: (-b["bytes"], b["path"], b["oid"]))
             large_blobs = large_blobs[:top]
 
-    return {
+    result: dict[str, Any] = {
         "command": "git-forensics",
         "repo": str(git_root),
         "base": base,
@@ -1671,6 +1717,31 @@ def analyze_git_forensics(
         "stale_days": stale_days,
         "trend_window": trend_window,
     }
+
+    if overlap and not result.get("empty_repo"):
+        overlap_rows: list[dict[str, Any]] = []
+        for r in file_stats.values():
+            ranked = sorted(r["author_commits"].items(), key=lambda x: (-x[1], x[0]))
+            if len(ranked) < 2:
+                continue
+            top_author, top_commits = ranked[0]
+            second_author, second_commits = ranked[1]
+            overlap_rows.append({
+                "file": r["file"],
+                "unique_authors": len(ranked),
+                "top_author": top_author,
+                "top_commits": top_commits,
+                "second_author": second_author,
+                "second_commits": second_commits,
+                "handoff": second_commits >= max(1, top_commits // 2),
+            })
+        overlap_rows.sort(
+            key=lambda o: (-o["unique_authors"], -o["second_commits"], o["file"])
+        )
+        result["author_overlap"] = overlap_rows[:top]
+        result["handoff_hotspots"] = [o for o in overlap_rows if o["handoff"]][:top]
+
+    return result
 
 
 def format_git_forensics(data: dict[str, Any]) -> str:
@@ -1724,6 +1795,19 @@ def format_git_forensics(data: dict[str, Any]) -> str:
         lines.append(f"Hotspot trends (last {data.get('trend_window', 10)} vs prior commits):")
         for h in data["hotspot_trends"][:10]:
             lines.append(f"  - {h['file']}: {h['trend']} delta={h['churn_delta']} ({h['prior_churn']} -> {h['recent_churn']})")
+    if data.get("coverage_gaps"):
+        lines.append("Coverage gaps on changed symbols:")
+        for g in data["coverage_gaps"][:15]:
+            lines.append(f"  - {g['file']}::{g['symbol']} missed lines {g['missed_lines']}")
+    if data.get("author_overlap") is not None:
+        lines.append("Author overlap (shared files):")
+        for o in data["author_overlap"][:10]:
+            lines.append(
+                f"  - {o['file']}: {o['unique_authors']} authors, "
+                f"{o['top_author']}({o['top_commits']}) / {o['second_author']}({o['second_commits']})"
+                + (" [HANDOFF]" if o["handoff"] else "")
+            )
+        lines.append(f"Handoff hotspots: {len(data.get('handoff_hotspots', []))}")
     return "\n".join(lines)
 
 
@@ -2851,6 +2935,7 @@ def analyze_diff_impact(
     base: str = "HEAD~1",
     include_worktree: bool = False,
     risk: bool = False,
+    coverage_path: Path | None = None,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
@@ -3057,6 +3142,47 @@ def analyze_diff_impact(
                 })
         risk_rows.sort(key=lambda r: (-r["risk_score"], r["file"], r["symbol"]))
         result["symbol_risk"] = risk_rows
+
+    if coverage_path is not None and coverage_path.exists():
+        try:
+            cov = _parse_coverage_xml_dict(coverage_path)
+            cov_by_file = {f["file"]: set(f["missed_lines_sample"]) for f in cov.get("files", [])}
+            for ch_file in changed_sorted:
+                matches = [
+                    missed for name, missed in cov_by_file.items()
+                    if name == ch_file or name.endswith("/" + ch_file)
+                ]
+                if not matches:
+                    continue
+                missed_all = set().union(*matches)
+                p = git_root / ch_file
+                if not p.exists() or p.suffix != ".py":
+                    result.setdefault("coverage_gaps", []).append({
+                        "file": ch_file, "symbol": "<file>", "missed_lines": sorted(missed_all)[:20],
+                    })
+                    continue
+                parsed = parse_python_file(p, git_root)
+                if parsed.tree is None:
+                    continue
+                sym_lines = [
+                    (n.name, n.lineno)
+                    for n in ast.walk(parsed.tree)
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                ]
+                sym_lines.sort(key=lambda x: x[1])
+                for idx, (sym, line) in enumerate(sym_lines):
+                    end = sym_lines[idx + 1][1] - 1 if idx + 1 < len(sym_lines) else 10**9
+                    hit = sorted(m for m in missed_all if line <= m <= end)
+                    if hit:
+                        result.setdefault("coverage_gaps", []).append({
+                            "file": ch_file,
+                            "symbol": sym,
+                            "line": line,
+                            "missed_lines": hit[:20],
+                        })
+            result["coverage_summary"] = cov.get("summary", {})
+        except (ValueError, OSError, ET.ParseError):
+            result["coverage_gaps"] = []
 
     return result
 
@@ -3582,6 +3708,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_git.add_argument("--top", type=int, default=15, help="Top N rows per table (default: 15).")
     p_git.add_argument("--stale-days", type=int, default=90, help="Stale-file age threshold (default: 90).")
     p_git.add_argument("--trend-window", type=int, default=10, help="Commits per trend window (default: 10).")
+    p_git.add_argument("--overlap", action="store_true", help="Report multi-author files and handoff hotspots.")
 
     p_bis = sub.add_parser("bisect-plan", parents=[sub_common], help="Print a safe git bisect runbook with Python test templates.")
     p_bis.add_argument("good", help="Known-good revision.")
@@ -3613,6 +3740,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dif.add_argument("base", nargs="?", default="HEAD~1", help="Base git ref (default: HEAD~1).")
     p_dif.add_argument("--include-worktree", action="store_true", help="Include uncommitted staged/unstaged changes.")
     p_dif.add_argument("--risk", action="store_true", help="Rank changed symbols by complexity x references x churn.")
+    p_dif.add_argument("--coverage", default=None, help="Optional Cobertura coverage.xml for changed-symbol coverage gaps.")
 
     p_off = sub.add_parser("offline-audit", parents=[sub_common], help="Scan code/configs for non-loopback URLs and external imports.")
     p_off.add_argument("path", help="File or directory to audit.")
@@ -3687,6 +3815,7 @@ def main(argv: list[str] | None = None) -> int:
                 top=args.top,
                 stale_days=args.stale_days,
                 trend_window=args.trend_window,
+                overlap=args.overlap,
             )
             _emit_result(args, payload, format_git_forensics, repo)
             return 0
@@ -3720,6 +3849,7 @@ def main(argv: list[str] | None = None) -> int:
                 base=args.base,
                 include_worktree=args.include_worktree,
                 risk=args.risk,
+                coverage_path=Path(args.coverage) if args.coverage else None,
             )
             _emit_result(args, payload, format_diff_impact, repo)
             return 0

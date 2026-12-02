@@ -962,6 +962,86 @@ def test_error_triage_slow_test_deltas(tmp_path: Path):
     assert deltas[0]["delta_seconds"] == 1.5
 
 
+def test_git_forensics_author_overlap(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    shared = repo / "shared.py"
+    shared.write_text("x = 0\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: first", check=True)
+    debugkit.run_git(repo, "config", "user.name", "Second Author", check=True)
+    shared.write_text("x = 1\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "fix: second", check=True)
+    proc = _run_cli(["git-forensics", "--overlap", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["author_overlap"], data
+    row = next(r for r in data["author_overlap"] if r["file"] == "shared.py")
+    assert row["unique_authors"] == 2
+    assert row["handoff"] is True
+    assert data["handoff_hotspots"]
+
+
+def test_ast_summary_cycle_risk_imports(tmp_path: Path):
+    src = tmp_path / "lazy.py"
+    src.write_text(
+        "import os\n\n"
+        "def helper():\n"
+        "    import json\n"
+        "    from pathlib import Path\n"
+        "    return json, Path\n\n"
+        "if os.name == 'posix':\n"
+        "    import sys\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["ast-summary", str(src), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    risks = [f for f in data["flags"] if f["kind"] == "cycle-risk-import"]
+    assert {r["detail"] for r in risks} >= {
+        "deferred import json in function:helper",
+        "deferred from-import pathlib in function:helper",
+        "deferred import sys in If",
+    }, risks
+    assert data["totals"]["cycle_risk_imports"] >= 3
+
+
+def test_diff_impact_coverage_gaps(tmp_path: Path):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "mod.py").write_text("def one():\n    return 1\n\ndef two():\n    return 2\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    debugkit.run_git(repo, "tag", "base", check=True)
+    (repo / "mod.py").write_text("def one():\n    return 10\n\ndef two():\n    return 2\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "fix: edit", check=True)
+
+    cov = tmp_path / "coverage.xml"
+    cov.write_text(
+        '<coverage line-rate="0.5" branch-rate="0"><packages><package name="p"><classes>'
+        '<class name="m" filename="mod.py" line-rate="0.5" branch-rate="0">'
+        '<lines><line number="1" hits="1"/><line number="2" hits="1"/>'
+        '<line number="4" hits="0"/><line number="5" hits="0"/></lines>'
+        '</class></classes></package></packages></coverage>',
+        encoding="utf-8",
+    )
+    proc = _run_cli([
+        "diff-impact", "base", "--repo", str(repo), "--coverage", str(cov), "--format", "json",
+    ])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    gaps = {g["symbol"] for g in data["coverage_gaps"]}
+    assert "two" in gaps, data["coverage_gaps"]
+
+    noop = _run_cli(["diff-impact", "base", "--repo", str(repo), "--format", "json"])
+    assert noop.returncode == 0
+    assert "coverage_gaps" not in json.loads(noop.stdout)
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1016,6 +1096,9 @@ def _run_standalone() -> int:
         test_bisect_plan_custom_template,
         test_deadcode_unused_class_attributes,
         test_error_triage_slow_test_deltas,
+        test_git_forensics_author_overlap,
+        test_ast_summary_cycle_risk_imports,
+        test_diff_impact_coverage_gaps,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
