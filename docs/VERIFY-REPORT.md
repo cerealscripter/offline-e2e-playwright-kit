@@ -165,3 +165,25 @@ Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/dat
 **Notes:** real P1 regression existed at `bad3e66` (`flaky_hints` empty for reappearing failure), fixed by BUILD A in-flight before this report was committed (reproduced in isolation, then 26/26). In-flight edits at commit time: `tests/test_debugkit.py`, `tools/debugkit.py` (HEAD 9fae27b). Residual P2: pytest unavailable on host; UTF-8 BOM in `tests/test_gen_cola_config.py` (compile-safe).
 
 **NEXT:** round 6 — re-run battery at then-current HEAD, confirm the flaky-hints fix is committed, re-check 57/57, 48/165, 33/26 tests, audits, manifest, git sync. Stop only on explicit human STOP.
+
+---
+
+# ROUND 6 SNAPSHOT — 2026-12-01 (HEAD dd9f5f3, 1 in-flight file)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report.
+
+| Check | Result | Exact command + output excerpt |
+|-------|--------|--------------------------------|
+| 6-1 flaky-hints fix committed + passing | PASS | `git log --oneline --grep=flaky -3` -> `dd9f5f3 feat: debugkit round 9 - stale/hotspot trends, import side-effects, flaky hints`; `py -3 tests/test_debugkit.py` -> `Summary: 27/27 passed, 0 failed RC=0` (Round-5 failure `test_error_triage_flaky_hints` now passes; suite grew 26->27) |
+| 6-2 DIRNAME capture | PASS | `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` `RC=0` |
+| 6-3 gitconfigs parse + 57/57 | PASS | `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shorts=0 dupnames=0 dupshorts=0 bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shorts=48 dupnames=0 dupshorts=0 bad=0 inline=0`; `TOTAL_CMDS=57 PYTHON_ONLY=57 SHELL_HITS=0` |
+| 6-4 48/165 keys + audits | PASS | `--verify-only --strict` `verified: 48 tools, 165 keys` RC=0; `--check-prompts` `0 violations (5 argprompt, 2 revprompt)` RC=0; `--diff-manifest` `manifest drift: 0 entries` RC=0; `--checksum-manifest` `generated: 48 tools, 165 keys` RC=0 |
+| 6-5 py_compile (incl. in-flight) | PASS | `PY_COMPILE_TOTAL=27 FAILS=0`; in-flight uncommitted at snapshot: ` M tools/gen_cola_config.py` — compiles clean |
+| 6-6 standalone tests | PASS | gen: `ALL 33 TESTS PASSED RC=0`; debugkit: `Summary: 27/27 passed, 0 failed RC=0` |
+| 6-7 XLSX / bundle / manifest | PASS | `SETUP.xlsx testzip=None sheets=8` (both); `BUNDLE testzip=None entries=13`; `MANIFEST entries=9 MISMATCHES=[]`; `SHA256SUMS_MATCH=True` |
+| 6-8 pytest collection | BLOCKED | `py -3 -m pytest --collect-only -q` -> `No module named pytest` (host env; no install) |
+| 6-9 git sync | PASS | `AHEAD_BEHIND= 0 0`, remote `cerealscripter/offline-e2e-playwright-kit`; no push by verifier |
+
+**Notes:** Round-5 P1 (`test_error_triage_flaky_hints`) fixed and committed in `dd9f5f3`; no new defects. Residual P2: pytest unavailable on host; UTF-8 BOM in `tests/test_gen_cola_config.py` (compile-safe); one in-flight `tools/gen_cola_config.py` edit (compiles).
+
+**NEXT:** round 7 — re-run battery at then-current HEAD; confirm in-flight edit landed; re-check 57/57, 48/165, 33/27 tests, 4 audits, manifest, git sync. Stop only on explicit human STOP.
