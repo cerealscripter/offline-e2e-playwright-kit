@@ -1485,6 +1485,73 @@ def test_git_forensics_file_decay(tmp_path: Path):
     assert "File-age decay scores" in txt.stdout
 
 
+def test_trace_parse_playwright_failure_categories(tmp_path: Path):
+    zip_path = tmp_path / "pw.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr(
+            "trace.trace",
+            json.dumps({"type": "action", "method": "click", "error": "Timeout 30000ms exceeded"}) + "\n"
+            + json.dumps({"type": "action", "method": "fill", "error": "strict mode violation: selector matched 2 elements"}) + "\n"
+            + json.dumps({"type": "action", "method": "goto", "error": "net::ERR_CONNECTION_REFUSED"}) + "\n",
+        )
+    proc = _run_cli(["trace-parse", str(zip_path), "--format", "json"])
+    assert proc.returncode == 0
+    cats = json.loads(proc.stdout)["failure_categories"]
+    assert cats.get("timeout") == 1
+    assert cats.get("selector") == 1
+    assert cats.get("network") == 1
+    txt = _run_cli(["trace-parse", str(zip_path)])
+    assert "Failure root-cause hints" in txt.stdout
+
+
+def test_complexity_coverage_annotation(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "mod.py").write_text("def one():\n    return 1\n\ndef two():\n    return 2\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_mod.py").write_text("x = 1\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    cov = tmp_path / "coverage.xml"
+    cov.write_text(
+        '<coverage line-rate="0.5" branch-rate="0"><packages><package name="p"><classes>'
+        '<class name="m" filename="mod.py" line-rate="0.5" branch-rate="0">'
+        '<lines><line number="1" hits="1"/><line number="2" hits="1"/>'
+        '<line number="4" hits="0"/><line number="5" hits="0"/></lines>'
+        '</class></classes></package></packages></coverage>',
+        encoding="utf-8",
+    )
+    proc = _run_cli([
+        "complexity", str(repo), "--coverage", str(cov), "--top", "5", "--format", "json",
+    ])
+    assert proc.returncode == 0
+    rows = {r["qualname"]: r for r in json.loads(proc.stdout)["ranked"]}
+    assert rows["one"]["missed_lines"] == []
+    assert rows["two"]["missed_lines"] == [4, 5]
+    txt = _run_cli(["complexity", str(repo), "--coverage", str(cov)])
+    assert "Function coverage annotation" in txt.stdout
+
+
+def test_error_triage_failure_timeline(tmp_path: Path):
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        '<testsuite name="s" tests="2" failures="2" errors="0" time="0.2">'
+        '  <testcase classname="t" name="a" timestamp="2026-12-01T10:01:00" time="0.1">'
+        '    <failure type="AssertionError" message="boom">tb</failure></testcase>'
+        '  <testcase classname="t" name="b" timestamp="2026-12-01T10:01:30" time="0.1">'
+        '    <failure type="AssertionError" message="boom">tb</failure></testcase>'
+        '</testsuite>',
+        encoding="utf-8",
+    )
+    proc = _run_cli(["error-triage", str(junit), "--format", "json"])
+    assert proc.returncode == 0
+    timeline = json.loads(proc.stdout)["failure_timeline"]
+    assert timeline == [{"minute": "2026-12-01T10:01", "failures": 2}], timeline
+    txt = _run_cli(["error-triage", str(junit)])
+    assert "Failure-burst timeline" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1563,6 +1630,9 @@ def _run_standalone() -> int:
         test_ast_summary_mutation_hints,
         test_imports_cost_ranking,
         test_git_forensics_file_decay,
+        test_trace_parse_playwright_failure_categories,
+        test_complexity_coverage_annotation,
+        test_error_triage_failure_timeline,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

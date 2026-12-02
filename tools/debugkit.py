@@ -789,7 +789,13 @@ def _collect_functions_recursive(
             _collect_functions_recursive(child, prefix, rel_file, out)
 
 
-def analyze_complexity(target: Path, threshold: int = 10, top: int = 25, churn: bool = False) -> dict[str, Any]:
+def analyze_complexity(
+    target: Path,
+    threshold: int = 10,
+    top: int = 25,
+    churn: bool = False,
+    coverage_path: Path | None = None,
+) -> dict[str, Any]:
     root, py_files, warnings = iter_python_files(target)
     entries: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
@@ -804,6 +810,22 @@ def analyze_complexity(target: Path, threshold: int = 10, top: int = 25, churn: 
         _collect_functions_recursive(parsed.tree, "", parsed.rel_path, entries)
 
     entries.sort(key=lambda r: (-r["complexity"], r["file"], r["line"], r["qualname"]))
+    if coverage_path is not None and coverage_path.exists():
+        try:
+            cov = _parse_coverage_xml_dict(coverage_path)
+            missed_by_file: dict[str, set[int]] = {}
+            for f in cov.get("files", []):
+                missed_by_file[f["file"]] = set(f.get("missed_lines_sample", []))
+            for entry in entries:
+                missed_all = next(
+                    (v for k, v in missed_by_file.items() if k == entry["file"] or k.endswith("/" + entry["file"])),
+                    set(),
+                )
+                end = entry["line"] + entry["lines"] - 1
+                entry["missed_lines"] = sorted(m for m in missed_all if entry["line"] <= m <= end)
+                entry["covered_lines"] = max(0, entry["lines"] - len(entry["missed_lines"]))
+        except (ValueError, OSError, ET.ParseError):
+            pass
     scores = [e["complexity"] for e in entries]
     above = [e for e in entries if e["complexity"] >= threshold]
 
@@ -884,6 +906,13 @@ def format_complexity(data: dict[str, Any]) -> str:
             f"  {idx:>2}. score={row['complexity']:>2} nest={row['nesting']} | {row['file']}:{row['line']} "
             f"{row['qualname']} ({row['lines']}L){flag}"
         )
+    if any("missed_lines" in e for e in data["ranked"]):
+        lines.append("Function coverage annotation:")
+        for row in data["ranked"][:10]:
+            lines.append(
+                f"  - {row['file']}::{row['qualname']} "
+                f"covered={row.get('covered_lines', 0)} missed={row.get('missed_lines', [])}"
+            )
     if data["file_hotspots"]:
         lines.append("File hotspots (aggregate complexity):")
         for fh in data["file_hotspots"][:10]:
@@ -2341,6 +2370,7 @@ def _parse_junit_xml_dict(file_path: Path) -> dict[str, Any]:
 def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
     entries: list[dict[str, Any]] = []
     event_types: Counter[str] = Counter()
+    failure_categories: Counter[str] = Counter()
     actions: list[str] = []
     errors: list[str] = []
     network_urls: list[str] = []
@@ -2398,7 +2428,20 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
                         if isinstance(raw_ts, (int, float)):
                             action_timestamps.append(float(raw_ts))
                         if obj.get("error"):
-                            errors.append(str(obj["error"])[:300])
+                            err_text = str(obj["error"])[:300]
+                            errors.append(err_text)
+                            low = err_text.lower()
+                            if "timeout" in low or "timed out" in low:
+                                category = "timeout"
+                            elif "selector" in low or "locator" in low or "strict mode" in low:
+                                category = "selector"
+                            elif "net::" in low or "network" in low or "econn" in low:
+                                category = "network"
+                            elif "detached" in low or "element is not attached" in low:
+                                category = "detached-element"
+                            else:
+                                category = "other"
+                            failure_categories[category] += 1
                         # Inspect Playwright network snapshot URLs if present
                         req = obj.get("snapshot", {}).get("request") if isinstance(obj.get("snapshot"), dict) else None
                         url = (req.get("url") if isinstance(req, dict) else None) or obj.get("url")
@@ -2418,6 +2461,7 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
         "resources": resources,
         "ndjson_records": ndjson_records,
         "event_types": dict(sorted(event_types.items())),
+        "failure_categories": dict(sorted(failure_categories.items())),
         "actions": sorted(set(actions))[:50],
         "action_durations": action_durations,
         "action_timing": {
@@ -2828,6 +2872,9 @@ def format_trace_parse(data: dict[str, Any]) -> str:
             f"Screenshots: {data['screenshots']} | NDJSON records: {data['ndjson_records']}"
         )
         lines.append(f"Event types: {data['event_types'] or 'none'}")
+        if data.get("failure_categories"):
+            cats = ", ".join(f"{k}={v}" for k, v in data["failure_categories"].items())
+            lines.append(f"Failure root-cause hints: {cats}")
         lines.append(f"Actions: {', '.join(data['actions'][:20]) if data['actions'] else 'none'}")
         timing = data.get("action_timing", {})
         if timing.get("timestamp_count"):
@@ -2973,7 +3020,7 @@ def _analyze_error_triage_single(junit_path: Path, top: int = 10) -> dict[str, A
         except ValueError:
             dur = 0.0
         all_cases.append({"test": full_name, "time": dur})
-        if not any(any(tc.iter(tag)) for tag in ("failure", "error", "skipped")):
+        if not any(len(list(tc.iter(tag))) > 0 for tag in ("failure", "error", "skipped")):
             passing_tests.append(full_name)
 
         for tag, is_err in (("failure", False), ("error", True)):
@@ -3051,6 +3098,34 @@ def _analyze_error_triage_single(junit_path: Path, top: int = 10) -> dict[str, A
     }
 
 
+def _failure_timeline(path: Path) -> list[dict[str, Any]]:
+    """Bucket failure timestamps by minute from JUnit XML or pytest logs."""
+    buckets: Counter[str] = Counter()
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    if raw.lstrip().startswith("<"):
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError:
+            return []
+        for tc in root.iter("testcase"):
+            if not any(len(list(tc.iter(tag))) > 0 for tag in ("failure", "error")):
+                continue
+            ts = tc.attrib.get("timestamp", "")
+            if len(ts) >= 16:
+                buckets[ts[:16]] += 1
+    else:
+        for line in raw.splitlines():
+            if not re.search(r"\b(FAILED|ERROR)\b", line):
+                continue
+            m = re.search(r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})", line)
+            if m:
+                buckets[m.group(1)[:16].replace(" ", "T")] += 1
+    return [{"minute": k, "failures": v} for k, v in sorted(buckets.items())]
+
+
 def analyze_error_triage(
     junit_path: Path,
     top: int = 10,
@@ -3059,6 +3134,7 @@ def analyze_error_triage(
 ) -> dict[str, Any]:
     """Triage a report, optionally comparing root-cause counts and correlating coverage."""
     data = _analyze_error_triage_single(junit_path, top=top)
+    data["failure_timeline"] = _failure_timeline(junit_path)
     if coverage_path is not None and coverage_path.exists():
         cov_hints: list[dict[str, Any]] = []
         try:
@@ -3217,6 +3293,10 @@ def format_error_triage(data: dict[str, Any]) -> str:
         lines.append("Coverage-correlation hints (failing test source under 80%):")
         for h in data["coverage_hints"][:10]:
             lines.append(f"  - {h['test']}: {h['source_candidate']} at {h['line_rate_pct']}%")
+    if data.get("failure_timeline"):
+        lines.append("Failure-burst timeline (per minute):")
+        for t in data["failure_timeline"][:15]:
+            lines.append(f"  - {t['minute']}: {t['failures']} failures")
     return "\n".join(lines)
 
 
@@ -4224,6 +4304,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("--threshold", type=int, default=10, help="Highlight functions at or above score (default: 10).")
     p_cmp.add_argument("--top", type=int, default=25, help="Max ranked functions to include (0=all).")
     p_cmp.add_argument("--churn", action="store_true", help="Weight file hotspots by local git commit churn.")
+    p_cmp.add_argument("--coverage", default=None, help="Cobertura coverage.xml to annotate ranked functions.")
 
     p_imp = sub.add_parser("imports", parents=[sub_common], help="Build local import graph, detect cycles, classify stdlib vs external.")
     p_imp.add_argument("path", help="Python file or directory to scan.")
@@ -4330,7 +4411,13 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "complexity":
             target = Path(args.path)
-            payload = analyze_complexity(target, threshold=args.threshold, top=args.top, churn=args.churn)
+            payload = analyze_complexity(
+                target,
+                threshold=args.threshold,
+                top=args.top,
+                churn=args.churn,
+                coverage_path=Path(args.coverage) if args.coverage else None,
+            )
             _emit_result(args, payload, format_complexity, Path(args.repo) if args.repo else target)
             return 0
 
