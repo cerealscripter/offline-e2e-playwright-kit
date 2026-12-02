@@ -205,3 +205,27 @@ Round 2: verify VM Python pins (from parent-provided text), draft `action-manife
 **RISKS:** Counts are static snapshots; concurrent BUILD edits may drift again. No pytest run performed (host lacks pytest; VM-only). Commit scoped to this file only; no push.
 
 **NEXT:** Awaiting explicit STOP or parent assignment; next scout round = doc count drift recheck after edits land.
+
+---
+
+## ROUND 3 — 2026-12-01 (README drift recheck)
+
+**Verdict:** all 8 round-2 items remain open somewhere; README's own `sh -c`/`DIRNAME` note (`:184`) is correct. Current code counts: **48** actions / **165** keys, **120** source rows, **9** guide chapters, **103** test funcs across **18** files, **26** debugkit tests, **33** gen_cola_config tests.
+
+### Still-open mismatches (current line + exact stale text)
+1. **46 → 48 actions** — `README.md:90` `# Auto-generated 46 Git Cola actions`; `:107` `# Auto-generated 46-action Debug/* Git Cola guide`; `:109` `46 actions valid`; `:172` `` `46/46` actions valid ``; `:182` `verify 46 [guitool "Debug/..."] actions`; `:278` `46-action Debug/* Git Cola generator`; `:279` `46/46 actions`.
+2. **159 → 165 keys** — `README.md:256` `` `159` keys `` (same row: `` `8/8` tests PASS `` → actually 33).
+3. **112 → 120 sources** — `README.md:9` `awesome-sources%20(112)`; `:26` `*(112 curated, categorized, licensed references)*`; `:105` `# 112 curated...`; `:235` `**112 citable resources**`; `:276` `112 sources`.
+4. **62 → 103 test funcs** — `README.md:259` `` `18` test files, `62` test functions `` (file count 18 still correct).
+5. **50-chapter claim** — `README.md:111` `# 50-chapter offline E2E, analysis & migration reference`; `:275` `50-ch Mega Guide ... Done` (contradicts `:281` `Ch. 10–50` Planned; MASTER.md has 9 chapters).
+6. **`cola/guitools.py`** — `docs/AWESOME-SOURCES.md:140` `(see \`cola/guitools.py\`)`; correct file is `cola/cmds.py` (README:184 already right).
+7. **"no sh -c" contradiction** — `docs/DEBUGGING-PLAYBOOK.md:284` `(no \`sh -c\`)`; conflicts with `:460` and `README.md:184`.
+8. **Stale DIRNAME gap** — `docs/VERIFY-REPORT.md:82,90,95` ("not captured") despite `:111,:133` PASS/FIXED and `tools/cola_bridge.py:35-37`; `docs/GIT-COLA-AUTO.md:219,231` also say "not currently captured".
+
+### New round-3 drift
+- `README.md:254` now `` `23/23` selftest + `23/23` unit tests `` (actual 26/33).
+- `README.md:257` still `` `37/37` debugkit `` (actual 39 debugkit tools; 12 subparsers).
+
+**RISKS:** counts are a snapshot amid concurrent BUILD edits; no pytest run (host lacks pytest). Only this file edited/committed; no push.
+
+**NEXT:** coordinator fixes listed lines; next scout round rechecks after those edits land. Awaiting explicit STOP.
