@@ -436,6 +436,62 @@ def test_python_path_absolute_venv(tmp_path: Path) -> None:
     )
 
 
+def test_report_summary_json_out_artifact(tmp_path: Path) -> None:
+    snapshot = tmp_path / "cola-manifest-snapshot.json"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--emit-manifest", str(snapshot), "--checksum-manifest"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    (tmp_path / "cola-verify.json").write_text(
+        json.dumps({"ok": True, "status": "verified", "tools": 48, "keys": 165}), encoding="utf-8"
+    )
+    (tmp_path / "cola-prompts.json").write_text(
+        json.dumps({"ok": True, "tools": 48, "total_violations": 0}), encoding="utf-8"
+    )
+    (tmp_path / "cola-drift.json").write_text(
+        json.dumps({"ok": True, "tools": 48, "total_drift": 0}), encoding="utf-8"
+    )
+    out = tmp_path / "cola-summary.json"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(tmp_path), "--json-out", str(out)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["ok"] is True
+    assert set(payload["checks"]) == {"verify", "prompts", "drift", "manifest"}
+    assert all(check["ok"] for check in payload["checks"].values())
+
+
+def test_ci_chain_produces_all_artifacts(tmp_path: Path) -> None:
+    steps = [
+        ["--emit-manifest", str(tmp_path / "cola-manifest-snapshot.json"), "--checksum-manifest", "--clean-audit-dir"],
+        ["--verify-only", "--strict", "--json-out", str(tmp_path / "cola-verify.json")],
+        ["--check-prompts", "--json-out", str(tmp_path / "cola-prompts.json")],
+        ["--diff-manifest", "--json-out", str(tmp_path / "cola-drift.json")],
+        ["--report-summary", "--report-dir", str(tmp_path), "--json-out", str(tmp_path / "cola-summary.json")],
+    ]
+    for step in steps:
+        subprocess.run(
+            [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"), *step],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+        )
+
+    expected = [
+        "cola-manifest-snapshot.json",
+        "cola-verify.json",
+        "cola-prompts.json",
+        "cola-drift.json",
+        "cola-summary.json",
+        "SHA256SUMS.txt",
+    ]
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(expected)
+    summary = json.loads((tmp_path / "cola-summary.json").read_text(encoding="utf-8"))
+    assert summary["ok"] is True
+    assert summary["checks"]["verify"]["detail"] == "48 tools, 165 keys"
+
+
 def test_report_summary_all_ok(tmp_path: Path) -> None:
     snapshot = tmp_path / "cola-manifest-snapshot.json"
     subprocess.run(

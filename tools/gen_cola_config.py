@@ -1346,6 +1346,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.report_summary:
         summary = summarize_reports(args.report_dir)
+        if args.json_out:
+            write_json_artifact(args.json_out, summary)
+            if args.checksum_manifest:
+                write_checksum_manifest(args.json_out.parent)
         if args.json:
             print(json.dumps(summary, indent=2))
         else:

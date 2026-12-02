@@ -64,10 +64,16 @@ Stale-snapshot detection: `SHA256SUMS.txt` pins the exact bytes of `cola-manifes
 
 ### Combined human-readable audit view (`--report-summary`)
 
-Reads the four reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json` + `SHA256SUMS.txt`) from `--report-dir` (default `artifacts`) and prints one PASS/FAIL line per check; exit code is nonzero if any check fails or a report is missing/stale:
+Reads the four reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json` + `SHA256SUMS.txt`) from `--report-dir` (default `artifacts`) and prints one PASS/FAIL line per check; exit code is nonzero if any check fails or a report is missing/stale. Add `--json-out <path>` to also persist the combined summary as JSON (with `--checksum-manifest` if desired):
 
 ```powershell
-py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts"
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json"
+```
+
+Full local-only CI chain — clean stale reports, emit all four artifacts, then summarize (one physical PowerShell line, no network):
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --emit-manifest "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-manifest-snapshot.json" --checksum-manifest --clean-audit-dir; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --strict --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-verify.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --check-prompts --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-prompts.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --diff-manifest --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-drift.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json"
 ```
 
 ### Audit prompt/token consistency (`--check-prompts`)
