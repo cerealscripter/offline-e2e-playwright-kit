@@ -1235,6 +1235,46 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
                 for alias in node.names:
                     referenced_names.add(alias.name)
 
+    attr_reads: set[str] = set()
+    class_attr_candidates: list[dict[str, Any]] = []
+    for fpath in py_files:
+        parsed = parse_python_file(fpath, root)
+        if parsed.tree is None:
+            continue
+        for node in ast.walk(parsed.tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+                attr_reads.add(node.attr)
+        for node in ast.walk(parsed.tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            init_fn = next(
+                (n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"),
+                None,
+            )
+            if init_fn is None:
+                continue
+            for stmt in ast.walk(init_fn):
+                targets = stmt.targets if isinstance(stmt, ast.Assign) else []
+                for tgt in targets:
+                    if (
+                        isinstance(tgt, ast.Attribute)
+                        and isinstance(tgt.value, ast.Name)
+                        and tgt.value.id in ("self", "cls")
+                        and isinstance(tgt.ctx, ast.Store)
+                    ):
+                        class_attr_candidates.append({
+                            "file": parsed.rel_path,
+                            "class": node.name,
+                            "attribute": tgt.attr,
+                            "line": getattr(tgt, "lineno", init_fn.lineno),
+                        })
+    unused_class_attrs = [
+        {**c, "reason": "assigned in __init__, never read in scanned tree"}
+        for c in class_attr_candidates
+        if c["attribute"] not in attr_reads
+    ]
+    unused_class_attrs.sort(key=lambda c: (c["file"], c["line"], c["class"], c["attribute"]))
+
     unreferenced: list[dict[str, Any]] = []
     exempt_skipped = 0
     for d in definitions:
@@ -1254,6 +1294,7 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
         "Heuristic AST name scan only: does not track dynamic lookup via getattr(), globals(), or importlib.",
         "Decorated functions/classes, dunders, __all__ exports, and pytest test_* symbols are excluded to reduce false positives.",
         "Cross-repository callers, CLI entrypoints, or string-based dispatch outside the scanned path are not visible.",
+        "Class-attribute scan only checks attributes assigned via self/cls in __init__ and never read anywhere in the scanned tree; descriptors, properties, and dataclass fields may be false positives.",
     ]
 
     return {
@@ -1263,6 +1304,7 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
         "exempt_skipped": exempt_skipped,
         "unreferenced_count": len(unreferenced),
         "unreferenced": unreferenced,
+        "unused_class_attrs": unused_class_attrs,
         "limitations": limitations,
         "errors": errors,
         "warnings": warnings,
@@ -1284,6 +1326,10 @@ def format_deadcode(data: dict[str, Any]) -> str:
             lines.append(f"  - {u['file']}:{u['line']} [{u['kind']}] {u['name']}")
     else:
         lines.append("Candidates: none")
+    if data.get("unused_class_attrs"):
+        lines.append("Unused class attributes (heuristic):")
+        for a in data["unused_class_attrs"]:
+            lines.append(f"  - {a['file']}:{a['line']} {a['class']}.{a['attribute']}")
     lines.append("Heuristic limits:")
     for lim in data["limitations"]:
         lines.append(f"  * {lim}")
@@ -1691,6 +1737,7 @@ def build_bisect_plan(
     good: str,
     bad: str,
     test_expr: str | None = None,
+    test_template: str | None = None,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     repo_str = str(git_root or repo)
@@ -1720,11 +1767,16 @@ def build_bisect_plan(
     est_steps = math.ceil(math.log2(commit_span + 1)) if commit_span and commit_span > 0 else None
 
     target_test = test_expr or "tests"
-    python_runner = (
-        f'python -c "import subprocess, sys; '
-        f'rc = subprocess.call([sys.executable, \'-m\', \'pytest\', \'-q\', \'--no-cov\', {target_test!r}]); '
-        f'sys.exit(1 if rc else 0)"'
-    )
+    if test_template is not None:
+        if "{test}" not in test_template and "{target}" not in test_template:
+            raise ValueError("test_template must contain a {test} or {target} placeholder")
+        python_runner = test_template.replace("{test}", target_test).replace("{target}", target_test)
+    else:
+        python_runner = (
+            f'python -c "import subprocess, sys; '
+            f'rc = subprocess.call([sys.executable, \'-m\', \'pytest\', \'-q\', \'--no-cov\', {target_test!r}]); '
+            f'sys.exit(1 if rc else 0)"'
+        )
     stdlib_runner = (
         'python -c "import pathlib, py_compile, sys; '
         '[py_compile.compile(str(p), doraise=True) for p in pathlib.Path(\'.\').rglob(\'*.py\')]"'
@@ -1753,6 +1805,7 @@ def build_bisect_plan(
         "estimated_steps": est_steps,
         "executed": False,
         "python_test_command": python_runner,
+        "test_template": test_template,
         "stdlib_check_command": stdlib_runner,
         "commands": steps,
         "warnings": warnings,
@@ -2547,6 +2600,19 @@ def analyze_error_triage(
     base_passing = set(baseline.get("passing_tests", []))
     flaky_hints = sorted((cur_failing & base_passing) | (base_failing & cur_passing))
 
+    cur_timings = {t["test"]: t["time"] for t in data.get("slowest_tests", [])}
+    base_timings = {t["test"]: t["time"] for t in baseline.get("slowest_tests", [])}
+    slow_test_deltas = [
+        {
+            "test": name,
+            "current_seconds": cur_timings.get(name, 0.0),
+            "baseline_seconds": base_timings.get(name, 0.0),
+            "delta_seconds": round(cur_timings.get(name, 0.0) - base_timings.get(name, 0.0), 4),
+        }
+        for name in sorted(set(cur_timings) | set(base_timings))
+    ]
+    slow_test_deltas.sort(key=lambda d: (-d["delta_seconds"], d["test"]))
+
     retry_markers: list[dict[str, Any]] = []
     for label, path in (("current", junit_path), ("baseline", compare_path)):
         try:
@@ -2593,6 +2659,7 @@ def analyze_error_triage(
         "resolved_count": sum(1 for d in deltas if d["status"] in ("resolved", "improved")),
         "deltas": deltas,
         "flaky_hints": flaky_hints,
+        "slow_test_deltas": slow_test_deltas,
         "retry_markers": retry_markers,
     }
     return data
@@ -2630,6 +2697,13 @@ def format_error_triage(data: dict[str, Any]) -> str:
         )
         for d in comp["deltas"][:10]:
             lines.append(f"  {d['status']:>9} {d['current']} vs {d['baseline']} [{d['type']}] {d['normalized_message']}")
+        if comp.get("slow_test_deltas"):
+            lines.append("Slowest-test regressions:")
+            for d in comp["slow_test_deltas"][:5]:
+                lines.append(
+                    f"  - {d['test']}: +{d['delta_seconds']}s "
+                    f"({d['baseline_seconds']}s -> {d['current_seconds']}s)"
+                )
         if comp.get("flaky_hints"):
             lines.append(f"  flaky hints: {', '.join(comp['flaky_hints'][:10])}")
         if comp.get("retry_markers"):
@@ -3355,6 +3429,7 @@ def run_selftest() -> dict[str, Any]:
             ("git-forensics", ["git-forensics", "--repo", str(root), "--write-ops"], "File ownership"),
             ("git-forensics:stale", ["git-forensics", "--stale-days", "0", "--repo", str(root)], "Stale files"),
             ("bisect-plan", ["bisect-plan", "v0.1.0", "HEAD", "--repo", str(root), "--write-ops"], "git -C"),
+            ("bisect-plan:template", ["bisect-plan", "v0.1.0", "HEAD", "--test-template", "python -m pytest -q -k {test}", "--test-expr", "smoke", "--repo", str(root)], "-k smoke"),
             ("trace-parse:git", ["trace-parse", str(git_trace), "--write-ops", "--repo", str(root)], "built-in: git status"),
             ("trace-parse:git2", ["trace-parse", str(git_trace2), "--repo", str(root)], "Trace2 events:"),
             ("trace-parse:junit", ["trace-parse", str(junit_xml), "--write-ops", "--repo", str(root)], "junit-xml"),
@@ -3512,6 +3587,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_bis.add_argument("good", help="Known-good revision.")
     p_bis.add_argument("bad", help="Known-bad revision.")
     p_bis.add_argument("--test-expr", default=None, help="Optional pytest target/expression for template.")
+    p_bis.add_argument(
+        "--test-template",
+        default=None,
+        help="Custom bisect test command with a {test} or {target} placeholder.",
+    )
 
     p_tr = sub.add_parser("trace-parse", parents=[sub_common], help="Parse GIT_TRACE, JUnit XML, Cobertura coverage.xml, pytest.log, or Playwright trace ZIP.")
     p_tr.add_argument("file", help="Trace or log file path.")
@@ -3613,7 +3693,10 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "bisect-plan":
             repo = Path(args.repo) if args.repo else Path.cwd()
-            payload = build_bisect_plan(repo, good=args.good, bad=args.bad, test_expr=args.test_expr)
+            payload = build_bisect_plan(
+                repo, good=args.good, bad=args.bad,
+                test_expr=args.test_expr, test_template=args.test_template,
+            )
             _emit_result(args, payload, format_bisect_plan, repo)
             return 0
 

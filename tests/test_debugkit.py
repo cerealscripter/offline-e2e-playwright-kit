@@ -892,6 +892,76 @@ def test_ast_summary_extra_security_flags(tmp_path: Path):
     assert kinds.get("weak-crypto", 0) >= 2, kinds
 
 
+def test_bisect_plan_custom_template(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    proc = _run_cli([
+        "bisect-plan", "HEAD", "HEAD", "--repo", str(repo),
+        "--test-template", "python -m pytest -q -k {test}", "--test-expr", "smoke",
+        "--format", "json",
+    ])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["test_template"] == "python -m pytest -q -k {test}"
+    assert data["python_test_command"] == "python -m pytest -q -k smoke"
+    assert any("python -m pytest -q -k smoke" in c for c in data["commands"])
+
+    invalid = _run_cli([
+        "bisect-plan", "HEAD", "HEAD", "--repo", str(repo),
+        "--test-template", "python -m pytest -q",
+    ])
+    assert invalid.returncode == 2
+    assert "placeholder" in invalid.stderr
+
+
+def test_deadcode_unused_class_attributes(tmp_path: Path):
+    (tmp_path / "models.py").write_text(
+        "class One:\n"
+        "    def __init__(self):\n"
+        "        self.used = 1\n"
+        "        self.dead_attr = 2\n\n"
+        "    def read(self):\n"
+        "        return self.used\n\n"
+        "class Two:\n"
+        "    def __init__(self):\n"
+        "        self.orphan = 3\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["deadcode", str(tmp_path), "--format", "json"])
+    assert proc.returncode == 0
+    attrs = json.loads(proc.stdout)["unused_class_attrs"]
+    names = {(a["class"], a["attribute"]) for a in attrs}
+    assert ("One", "dead_attr") in names, attrs
+    assert ("Two", "orphan") in names, attrs
+    assert ("One", "used") not in names, attrs
+
+
+def test_error_triage_slow_test_deltas(tmp_path: Path):
+    def report(path: Path, secs: float) -> None:
+        path.write_text(
+            f'<testsuite name="s" tests="1" failures="0" errors="0" time="{secs}">'
+            f'  <testcase classname="t" name="test_slow" time="{secs}" />'
+            '</testsuite>',
+            encoding="utf-8",
+        )
+
+    baseline = tmp_path / "b.xml"
+    current = tmp_path / "c.xml"
+    report(baseline, 0.2)
+    report(current, 1.7)
+    proc = _run_cli([
+        "error-triage", str(current), "--compare", str(baseline), "--format", "json",
+    ])
+    assert proc.returncode == 0
+    deltas = json.loads(proc.stdout)["comparison"]["slow_test_deltas"]
+    assert deltas[0]["test"] == "t::test_slow"
+    assert deltas[0]["delta_seconds"] == 1.5
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -943,6 +1013,9 @@ def _run_standalone() -> int:
         test_ast_summary_import_time_side_effects,
         test_error_triage_flaky_hints,
         test_ast_summary_extra_security_flags,
+        test_bisect_plan_custom_template,
+        test_deadcode_unused_class_attributes,
+        test_error_triage_slow_test_deltas,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
