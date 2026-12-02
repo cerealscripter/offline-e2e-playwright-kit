@@ -500,6 +500,46 @@ def test_tampered_summary_detected_by_checksum(tmp_path: Path) -> None:
     assert expected != actual
 
 
+def test_bootstrap_reports_creates_all_artifacts(tmp_path: Path) -> None:
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(tmp_path), "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    expected = {
+        "cola-manifest-snapshot.json",
+        "cola-verify.json",
+        "cola-prompts.json",
+        "cola-drift.json",
+        "SHA256SUMS.txt",
+    }
+    assert set(payload["artifacts"]) == expected
+    assert {p.name for p in tmp_path.iterdir()} == expected
+    verify = json.loads((tmp_path / "cola-verify.json").read_text(encoding="utf-8"))
+    assert verify["ok"] is True and verify["tools"] == 48 and verify["keys"] == 165
+    assert (tmp_path / "SHA256SUMS.txt").exists()
+
+
+def test_report_summary_passes_after_bootstrap_on_empty_dir(tmp_path: Path) -> None:
+    report_dir = tmp_path / "fresh-artifacts"
+    assert not report_dir.exists()
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.stdout.count("PASS") == 4
+    assert "FAIL" not in proc.stdout
+    assert "48 tools, 165 keys" in proc.stdout
+
+
 def test_report_summary_json_out_artifact(tmp_path: Path) -> None:
     snapshot = tmp_path / "cola-manifest-snapshot.json"
     subprocess.run(

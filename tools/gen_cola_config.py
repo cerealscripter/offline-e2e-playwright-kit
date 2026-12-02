@@ -735,6 +735,57 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
     return items
 
 
+def bootstrap_reports(report_dir: Path, specs: Iterable[ToolSpec], repo_root: Path) -> dict[str, object]:
+    """Run all audits into a directory so --report-summary always has fresh inputs."""
+    specs = list(specs)
+    report_dir = Path(report_dir)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    errors: list[str] = []
+
+    paths = {
+        "manifest": report_dir / "cola-manifest-snapshot.json",
+        "verify": report_dir / "cola-verify.json",
+        "prompts": report_dir / "cola-prompts.json",
+        "drift": report_dir / "cola-drift.json",
+    }
+    write_manifest_snapshot(paths["manifest"], specs)
+
+    try:
+        actual = verify_gitconfig(DEFAULT_OUTPUT, specs, repo_root, strict=True)
+        verify_payload = {
+            "status": "verified",
+            "ok": True,
+            "output": str(DEFAULT_OUTPUT),
+            "tools": len(specs),
+            "keys": len(actual),
+            "portable": False,
+            "python_path": DEFAULT_PYTHON_PATH,
+            "strict": True,
+        }
+    except Exception as exc:
+        verify_payload = {"status": "failed", "ok": False, "error": str(exc), "tools": len(specs)}
+        errors.append(f"verify: {exc}")
+    write_json_artifact(paths["verify"], verify_payload)
+
+    prompts = check_prompts(specs)
+    write_json_artifact(paths["prompts"], prompts)
+    if not prompts["ok"]:
+        errors.append(f"prompts: {prompts['total_violations']} violations")
+
+    drift = diff_manifest(specs, repo_root)
+    write_json_artifact(paths["drift"], drift)
+    if not drift["ok"]:
+        errors.append(f"drift: {drift['total_drift']} entries")
+
+    checksum = write_checksum_manifest(report_dir)
+    return {
+        "ok": not errors,
+        "dir": str(report_dir),
+        "artifacts": [p.name for p in [*paths.values(), checksum]],
+        "errors": errors,
+    }
+
+
 def summarize_reports(report_dir: Path) -> dict[str, object]:
     """Combine existing JSON audit reports into one local-only summary."""
     report_dir = Path(report_dir)
@@ -1333,6 +1384,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--global-config-file", type=Path, default=None, help="Override target gitconfig file for --install/--uninstall")
     ap.add_argument("--emit-manifest", type=Path, default=None, help="Write deterministic JSON snapshot of resolved tools and exit")
     ap.add_argument("--report-summary", action="store_true", help="Combine existing JSON audit reports into one human-readable view")
+    ap.add_argument("--bootstrap-reports", type=Path, default=None, help="Run all audits with --json-out into a directory, then write SHA256SUMS.txt")
     ap.add_argument("--report-dir", type=Path, default=REPO_ROOT / "artifacts", help="Directory holding audit JSON reports for --report-summary")
     ap.add_argument("--dump-manifest", action="store_true", help="Print manifest JSON and exit")
     ap.add_argument("--list-actions", action="store_true", help="Print one line per action (name + module.subcommand) and exit")
@@ -1343,6 +1395,17 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("Choose either --install or --uninstall, not both.")
 
     token = args.portable_token or DEFAULT_PORTABLE_TOKEN
+
+    if args.bootstrap_reports:
+        boot_specs = load_manifest(args.manifest) if args.manifest else default_manifest()
+        boot = bootstrap_reports(args.bootstrap_reports, boot_specs, args.repo_root)
+        if args.json:
+            print(json.dumps(boot, indent=2))
+        else:
+            print(f"[gen-cola-config] bootstrap -> {boot['dir']}")
+            for name in boot["artifacts"]:
+                print("  " + str(name))
+        return 0 if boot["ok"] else 1
 
     if args.report_summary:
         summary = summarize_reports(args.report_dir)

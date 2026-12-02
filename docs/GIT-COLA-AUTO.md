@@ -62,6 +62,16 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 
 Stale-snapshot detection: `SHA256SUMS.txt` pins the exact bytes of `cola-manifest-snapshot.json`. If a manifest/tool change is not re-emitted, the digest recorded in `SHA256SUMS.txt` will no longer match the on-disk snapshot — re-emit and regenerate the checksum after every generator/manifest change; do not treat an old `SHA256SUMS.txt` as valid just because it exists.
 
+### Fresh-checkout prelude (`--bootstrap-reports`)
+
+On a fresh checkout (or after deleting `artifacts/`), `--report-summary` has no inputs until the audit reports are generated. Run this first — it executes verify+strict, check-prompts, diff-manifest, and checksum generation in one local-only call into a directory:
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --bootstrap-reports "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json
+```
+
+`--report-summary` requires these fresh artifacts; if any report is missing or stale it fails with `FAIL` and exit code 1. Re-run `--bootstrap-reports` after changing the manifest, generator, or sibling tools.
+
 ### Combined human-readable audit view (`--report-summary`)
 
 Reads the four reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json` + `SHA256SUMS.txt`) from `--report-dir` (default `artifacts`) and prints one PASS/FAIL line per check; exit code is nonzero if any check fails or a report is missing/stale. Add `--json-out <path>` to also persist the combined summary as JSON (with `--checksum-manifest` if desired):
