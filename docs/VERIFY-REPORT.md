@@ -121,3 +121,25 @@ Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction or 
 **Attack / regression notes:** Round-2 P2 `DIRNAME` gap is CLOSED (3-1). Mid-round `test_debugkit.py` showed `Summary: 22/23 passed, 1 failed` (`test_trace_parse_validation_and_action_timing: AssertionError: `); isolated direct call returned `DIRECT CALL: PASS` and immediate re-run returned `23/23 passed, RC=0` — classified as in-flight edit transient (builder actively rewriting `tools/debugkit.py`), not a residual defect. UTF-8 BOM in `tests/test_gen_cola_config.py` remains compile-safe (27/27) but requires `utf-8-sig` for naive AST parsing (P2, unchanged).
 
 **NEXT:** re-run battery each round; watch DIRNAME capture, 27/23 test counts, 48/165 round-trip, prompt/drift audits, manifest SHA-256, and push state. Stop only on explicit human STOP.
+
+---
+
+# ROUND 4 SNAPSHOT — 2026-12-01 (HEAD 608a26c, in-flight BUILD edits)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report.
+
+| Check | Result | Exact command + output excerpt |
+|-------|--------|--------------------------------|
+| 4-1 DIRNAME capture | PASS | `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` `RC=0` (env removed after) |
+| 4-2 gitconfig parse (both) | PASS | `git config --file <f> --list`: `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shorts=0 dupnames=0 dupshorts=0 bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shorts=48 dupnames=0 dupshorts=0 bad=0 inline=0` |
+| 4-3 57/57 python-only, no shell tokens | PASS | `TOTAL_CMDS=57 PYTHON_ONLY=57 SHELL_HITS=0` (scanned `sh -c, awk, sed, grep, bash, curl, wget` + `python ` prefix) |
+| 4-4 48 actions / 165 keys + audits | PASS | `--verify-only --strict` -> `verified: 48 tools, 165 keys`, RC=0; `--check-prompts` -> `0 violations (5 argprompt, 2 revprompt)`, RC=0; `--diff-manifest` -> `manifest drift: 0 entries`, RC=0; `--checksum-manifest` -> `generated: 48 tools, 165 keys`, RC=0 |
+| 4-5 py_compile | PASS | `PY_COMPILE_TOTAL=27 FAILS=0` (incl. uncommitted `tools/debugkit.py`, `tools/gen_cola_config.py`) |
+| 4-6 standalone tests | PASS | `py -3 tests/test_gen_cola_config.py` -> `ALL 29 TESTS PASSED, RC=0` (grew 27->29); `py -3 tests/test_debugkit.py` -> `Summary: 23/23 passed, 0 failed, RC=0` |
+| 4-7 XLSX / bundle / manifest | PASS | `SETUP.xlsx testzip=None sheets=8` (both); `BUNDLE testzip=None entries=13`; `MANIFEST entries=9 MISMATCHES=[]`; `SHA256SUMS_MATCH=True` |
+| 4-8 pytest collection | BLOCKED | `py -3 -m pytest --collect-only -q` -> `No module named pytest` (host env; no install attempted) |
+| 4-9 git sync / cleanliness | PASS sync, NOT clean | `HEAD=608a26c`, `AHEAD_BEHIND= 0 0`, remote `cerealscripter/offline-e2e-playwright-kit`. `git status --short`: ` M tools/debugkit.py`, ` M tools/gen_cola_config.py` — in-flight edits by other agents, not this verifier; no push by verifier |
+
+**Notes:** no new defects; Round-3 DIRNAME fix holds; all 4 audits clean; test counts grew 29/23. Residual P2 unchanged: pytest unavailable on host; UTF-8 BOM in `tests/test_gen_cola_config.py` (compile-safe). Working tree not clean due to concurrent BUILD edits — coordinator should re-check after they commit.
+
+**NEXT:** round 5 — re-run battery at then-current HEAD, confirm tree cleanliness after BUILD commits, re-check 57/57 cmds, 48/165 keys, 29/23 tests, audits, manifest, git sync. Stop only on explicit human STOP.
