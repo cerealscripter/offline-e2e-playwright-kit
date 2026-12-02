@@ -621,6 +621,46 @@ def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
     assert summary.stdout.count("PASS") == 6
 
 
+def test_strict_fails_on_missing_emitted_snapshot(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert not (report_dir / "cola-emitted-snapshot.json").exists()
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--summary-strict", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "emitted  FAIL" in proc.stdout
+    assert "missing (strict requires emitted snapshot)" in proc.stdout
+
+
+def test_strict_allow_missing_snapshot_passes(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    out = report_dir / "cola-summary.json"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--summary-strict", "--allow-missing-snapshot",
+         "--report-dir", str(report_dir), "--json-out", str(out)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.returncode == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["ok"] is True
+    assert payload["allow_missing_snapshot"] is True
+    assert payload["checks"]["emitted"]["ok"] is True
+    assert payload["checks"]["emitted"]["detail"] == "missing (allowed)"
+
+
 def test_strict_fails_on_tampered_emitted_snapshot_digest(tmp_path: Path) -> None:
     gen = [sys.executable, str(TOOLS_DIR / "gen_cola_config.py")]
     report_dir = tmp_path / "artifacts"
@@ -686,6 +726,10 @@ def test_full_chain_emits_manifest_snapshot(tmp_path: Path) -> None:
     gen = [sys.executable, str(TOOLS_DIR / "gen_cola_config.py")]
     report_dir = tmp_path / "artifacts"
     subprocess.run(
+        [*gen, "--emit-manifest", str(report_dir / "cola-emitted-snapshot.json")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    subprocess.run(
         [*gen, "--emit-manifest", str(report_dir / "cola-manifest-snapshot.json")],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
@@ -720,6 +764,11 @@ def test_docs_ci_chains_use_summary_strict() -> None:
 
 def test_live_chain_summary_strict_on_fresh_bootstrap(tmp_path: Path) -> None:
     report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--emit-manifest", str(report_dir / "cola-emitted-snapshot.json")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
     subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
          "--bootstrap-reports", str(report_dir)],
