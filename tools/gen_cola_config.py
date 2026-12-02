@@ -708,6 +708,11 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
     seen_names: set[str] = set()
     seen_shortcuts: dict[str, str] = {}
     for spec in items:
+        if spec.function_alias:
+            raise ValueError(
+                f"Tool {spec.name!r} has conflicting function/subcommand aliases: "
+                f"function={spec.function_alias!r}, subcommand={spec.subcommand!r}"
+            )
         if spec.name in seen_names:
             raise ValueError(f"Duplicate tool name: {spec.name!r}")
         seen_names.add(spec.name)

@@ -228,7 +228,7 @@ All 48 shortcuts live in the `Ctrl+Shift+Alt+<key>` namespace (`A-Z`, `0-9`, `F1
 | --- | --- | --- | --- |
 | `name` | string | yes | `Debug/AST/Repo AST Summary`; `/` nests Git Cola menus |
 | `module` | string | yes | `debugkit` or `cola_bridge` (maps to `tools/<module>.py`) |
-| `function` / `subcommand` | string | yes | `ast-summary`, `status`; either key works, both normalize to one canonical name — conflicting values are reported by `--diff-manifest` as `alias_mismatches` |
+| `function` / `subcommand` | string | yes | `ast-summary`, `status`; either key works, both normalize to one canonical name — conflicting values fail generation and are also reported by `--diff-manifest` as `alias_mismatches` |
 | `needsfile` | bool | no | `true` → only enabled when a file is selected (also sets `FILENAME`) |
 | `background` | bool | no | `true` → async (`core.fork`), implies `noconsole`/`norescan` |
 | `confirm` | bool | no | `true` → ask before running (ignored when a prompt is set) |
@@ -299,6 +299,7 @@ Git Cola's `cola/cmds.py` `RunConfigAction.do` **unsets stale `ARGS`/`DIRNAME`/`
 - Verification uses `git config --file <path> --list` (not an internal parser) to guarantee Git itself reads back every key and value verbatim.
 - `--strict` additionally imports/introspects `tools/debugkit.py` and `tools/cola_bridge.py` and fails with an explicit list of any `cmd` subcommand missing from either parser.
 - Manifest validation rejects `debugkit` actions that declare `argprompt`/`revprompt` without a `"$ARGS"`/`"$REVISION"` token in `extra_args` (the bridge reads those env vars itself, so `cola_bridge` actions are exempt).
+- Manifest validation also rejects a tool whose `function` and `subcommand` keys disagree, so alias conflicts fail generation early rather than silently picking one.
 
 ---
 

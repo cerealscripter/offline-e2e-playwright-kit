@@ -1123,6 +1123,62 @@ def test_three_json_audit_reports_share_schema(tmp_path: Path) -> None:
     assert isinstance(drift["configured"], dict) and isinstance(drift["parser"], dict)
 
 
+def test_generation_rejects_conflicting_alias_early(tmp_path: Path) -> None:
+    manifest = tmp_path / "conflict.json"
+    manifest.write_text(json.dumps([
+        {
+            "name": "Debug/AST/Conflict",
+            "module": "debugkit",
+            "function": "ast-summary",
+            "subcommand": "imports",
+            "shortcut": "Ctrl+Shift+Alt+A",
+        }
+    ]), encoding="utf-8")
+    try:
+        gcg.validate_manifest(gcg.load_manifest(manifest))
+        raise AssertionError("Expected alias conflict to fail validation")
+    except ValueError as exc:
+        assert "conflicting function/subcommand aliases" in str(exc)
+        assert "ast-summary" in str(exc) and "imports" in str(exc)
+
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--manifest", str(manifest), "--output", str(tmp_path / "out.gitconfig")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "conflicting function/subcommand aliases" in (proc.stderr + proc.stdout)
+    assert not (tmp_path / "out.gitconfig").exists()
+
+
+def test_generation_accepts_canonical_subcommand_key(tmp_path: Path) -> None:
+    manifest = tmp_path / "canonical.json"
+    manifest.write_text(json.dumps([
+        {
+            "name": "Debug/AST/Canonical",
+            "module": "debugkit",
+            "subcommand": "ast-summary",
+            "shortcut": "Ctrl+Shift+Alt+C",
+            "extra_args": ["."],
+        }
+    ]), encoding="utf-8")
+    out = tmp_path / "out.gitconfig"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--manifest", str(manifest), "--output", str(out), "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert json.loads(proc.stdout)["status"] == "generated"
+    parsed = _git_config_list(out)
+    assert parsed["guitool.Debug/AST/Canonical.cmd"] == (
+        f'python "{resolved_debugkit()}" ast-summary .'
+    )
+
+
+def resolved_debugkit() -> str:
+    return (ROOT / "tools" / "debugkit.py").resolve().as_posix()
+
+
 def test_diff_manifest_alias_keys_function_and_subcommand(tmp_path: Path) -> None:
     for key in ("function", "subcommand"):
         entries = []
