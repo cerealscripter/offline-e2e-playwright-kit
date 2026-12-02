@@ -26,6 +26,7 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Playwright for Python** | https://playwright.dev/python/docs/intro | Primary browser automation engine with auto-waiting, route interception, and CDP attach. | Apache-2.0 |
 | **pytest-playwright** | https://pypi.org/project/pytest-playwright/ | Official pytest plugin providing `browser`, `context`, `page`, and trace/video CLI flags. | Apache-2.0 |
 | **pytest** | https://docs.pytest.org/en/stable/ | Core test runner driving markers, strict config, fixtures, and JUnit XML output. | MIT |
+| **pytest JUnit XML Output Docs** | https://docs.pytest.org/en/stable/how-to/output.html#creating-junitxml-format-files | Documents `--junitxml=artifacts/junit.xml` consumed by `e2e_audit.py` and `debugkit.py`. | MIT |
 | **pytest-html** | https://pypi.org/project/pytest-html/ | Generates `--self-contained-html` single-file reports readable offline with zero CDN calls. | MPL-2.0 |
 | **pytest-cov** | https://pypi.org/project/pytest-cov/ | Integrates `coverage.py` branch/line reporting (`coverage.xml`) into pytest runs. | MIT |
 | **pytest-xdist** | https://pypi.org/project/pytest-xdist/ | Parallelizes offline suites across local workers (`-n auto --dist=loadscope`). | MIT |
@@ -54,6 +55,8 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Chromium NetLog Viewer & net-export** | https://www.chromium.org/developers/design-documents/network-stack/netlog/ | Captures and inspects Chrome DNS/socket/route events offline to verify zero-WAN isolation. | BSD-3-Clause |
 | **Perfetto Trace Viewer (Chrome Tracing)** | https://perfetto.dev/docs/quickstart/chrome-tracing | Analyzes Chromium/Playwright `trace.json` CPU, rendering, and network timelines offline. | Apache-2.0 |
 | **Chrome Trace Event Format Spec** | https://docs.google.com/document/d/1CvAClvFfyA5R-PhYUmn5OOQtYMH4h6I0nSsKchNAySU | Canonical JSON Event Format specification behind Chromium `about://tracing` timelines. | Public Design Doc |
+| **Chrome DevTools Console API** | https://developer.chrome.com/docs/devtools/console/api | Reference for console methods and runtime errors monitored by `conftest.py::browser_health`. | CC-BY-4.0 |
+| **W3C ARIA Authoring Practices (APG)** | https://www.w3.org/WAI/ARIA/apg/ | Canonical ARIA landmark and role reference for auditing `artifacts/accessibility.txt`. | W3C Document License |
 
 ---
 
@@ -86,6 +89,9 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Python `tracemalloc`** | https://docs.python.org/3/library/tracemalloc.html | Stdlib allocation tracer for identifying test-suite memory growth with zero extra packages. | PSF-2.0 |
 | **Python `modulefinder`** | https://docs.python.org/3/library/modulefinder.html | Stdlib import-dependency scanner for auditing what modules an offline script actually loads. | PSF-2.0 |
 | **Python `bdb` Debugger Framework** | https://docs.python.org/3/library/bdb.html | Stdlib debugger base supporting custom line/call tracers in airgapped VMs. | PSF-2.0 |
+| **Python `importlib` Stdlib Docs** | https://docs.python.org/3/library/importlib.html | Stdlib module-resolution API (`importlib.util.find_spec`) for offline dependency mapping. | PSF-2.0 |
+| **Python `difflib` Stdlib Docs** | https://docs.python.org/3/library/difflib.html | Built-in unified diff and sequence matcher for deterministic snapshot/text comparison. | PSF-2.0 |
+| **Python `sqlite3` Stdlib Docs** | https://docs.python.org/3/library/sqlite3.html | Zero-server embedded database for local test-artifact indexing and offline fixture seeding. | PSF-2.0 |
 | **Tach** | https://github.com/gauge-sh/tach | Fast dependency and module-boundary analyzer enforcing clean Python package layers offline. | MIT |
 | **Pylint** | https://pylint.readthedocs.io/ | Deep AST and control-flow static analyzer catching dead variables, bad signatures, and code smells. | GPL-2.0 |
 | **ipdb** | https://github.com/gotcha/ipdb | IPython-powered interactive debugger (`pytest --pdbcls=IPython.terminal.debugger:Pdb`) for triage. | BSD-3-Clause |
@@ -133,6 +139,7 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Git Cola v1.9.4 Custom Reference** | https://git-cola.readthedocs.io/en/v1.9.4/custom.html | Detailed examples of custom `guitool` entries, submenus, and shortcut bindings. | GPL-2.0 |
 | **git-cola/git-cola Repository** | https://github.com/git-cola/git-cola | Upstream source code (see `cola/guitools.py`) verifying quoting and env-injection behavior. | GPL-2.0 |
 | **Git `include.path` Config Spec** | https://git-scm.com/docs/git-config#_includes | Enables clean, modular inclusion of `cola-e2e.gitconfig` without mutating user `.gitconfig` directly. | GPL-2.0 |
+| **Git `git-gui` (`guitool.*`) Spec** | https://git-scm.com/docs/git-gui | Upstream `guitool.*` configuration contract inherited by Git Cola custom menu actions. | GPL-2.0 |
 
 ---
 
@@ -158,6 +165,7 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **PEP 427 — The Wheel Binary Package Format** | https://peps.python.org/pep-0427/ | Defines `.whl` deterministic binary packaging for zero-compile offline installs. | Public Domain / PSF |
 | **Reproducible Builds Project** | https://reproducible-builds.org/docs/ | Best practices for deterministic timestamps (`TZ=UTC`), `PYTHONHASHSEED=0`, and checksums. | CC-BY-SA-4.0 / GPL-3.0 |
 | **Playwright Docker Images** | https://playwright.dev/python/docs/docker | Official container dependency baselines for headless Chromium / Chrome system libraries. | Apache-2.0 |
+| **Docker `save` & `load` CLI** | https://docs.docker.com/reference/cli/docker/image/save/ | Exports and loads offline E2E container images as `.tar` archives for airgapped runners. | Apache-2.0 |
 | **Beautiful Soup 4 + lxml** | https://www.crummy.com/software/BeautifulSoup/bs4/doc/ | Offline HTML/DOM inspection utilities included in `requirements.txt` for static page parsing. | MIT |
 | **Hypothesis** | https://hypothesis.readthedocs.io/ | Property-based testing for pytest that deterministically shrinks failing input edge cases offline. | MPL-2.0 |
 | **pytest-benchmark** | https://pytest-benchmark.readthedocs.io/ | Micro-benchmark plugin for tracking timing regressions across offline commits with JSON export. | BSD-2-Clause |

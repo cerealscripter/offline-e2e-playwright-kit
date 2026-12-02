@@ -341,6 +341,28 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [config.yml](.github/ISSUE_TEMPLATE/conf
 
 ---
 
+## Troubleshooting Quick Table
+
+Grounded in `docs/SCOUT-FINDINGS.md` and `docs/VERIFY-REPORT.md`.
+
+| Symptom | Fix |
+| --- | --- |
+| `python` opens Microsoft Store on Windows | Use `py -3`, or add real Python 3 to PATH; Git Cola actions need real `python` |
+| `Cannot exec gitk ... configure a browser` | Set `gui.historybrowser` to quoted absolute CfT path; see `mega-guide` Git Cola chapter |
+| `No module named pytest` on host | Expected — E2E runs in the VM via `scripts/setup_offline.sh` |
+| `Executable doesn't exist .../chromium-*` | Pass `--chrome-path=/opt/chrome-for-testing/chrome-linux64/chrome` |
+| `playwright install` hits network | `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` + staged wheels |
+| Chrome fails as root in container | `--no-sandbox` auto-added when `os.geteuid() == 0` |
+| `/dev/shm` errors | `--disable-dev-shm-usage` already set |
+| Tests hang on `networkidle` | Use `domcontentloaded` + short wait, as in repo scans |
+| External-request assertion fails | Check JUnit message; add only truly local hosts to `--allow-hosts` |
+| Empty route inventory | Add `sitemap.xml` or seed links into `_discover_routes()` |
+| HTML report tries to open a browser | `PW_TEST_HTML_REPORT_OPEN=never` |
+| Git Cola action does nothing | Check shortcut vs built-in conflict; run `E2E/Debug/Show Env` |
+| Git Cola cmd truncated at `#` | Double-quote cmd; escape inner `"` as `\"` (see GIT-COLA-AUTOMATION) |
+| Manifest SHA mismatch | Re-run `tools/pipeline.py` after editing inputs |
+| Dirty-tree test fails | Commit or stash; `test_git_worktree_clean` asserts clean tree |
+
 ## Contributing & License
 
 - **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR. All submissions must preserve zero-WAN execution, Chrome-only scope, deterministic settings, and single-line command documentation.
