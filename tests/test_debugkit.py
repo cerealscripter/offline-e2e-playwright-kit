@@ -796,6 +796,83 @@ def test_trace_parse_validation_and_action_timing(tmp_path: Path):
     assert timing["span_ms"] == 250.0
 
 
+def test_git_forensics_stale_and_trends(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    f = repo / "hot.py"
+    f.write_text("x = 0\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: first", check=True)
+    for i in range(1, 4):
+        f.write_text(f"x = {i}\n", encoding="utf-8")
+        debugkit.run_git(repo, "add", ".", check=True)
+        debugkit.run_git(repo, "commit", "-m", f"fix: iteration {i}", check=True)
+
+    proc = _run_cli([
+        "git-forensics", "--stale-days", "0", "--trend-window", "1",
+        "--repo", str(repo), "--format", "json",
+    ])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["stale_days"] == 0
+    assert any(s["file"] == "hot.py" for s in data["stale_files"]), data["stale_files"]
+    assert data["hotspot_trends"], data["hotspot_trends"]
+    assert data["hotspot_trends"][0]["file"] == "hot.py"
+
+    txt = _run_cli(["git-forensics", "--stale-days", "0", "--repo", str(repo)])
+    assert "Stale files" in txt.stdout
+    assert "Hotspot trends" in txt.stdout
+
+
+def test_ast_summary_import_time_side_effects(tmp_path: Path):
+    src = tmp_path / "sidefx.py"
+    src.write_text(
+        "import pathlib\n\n"
+        "CONFIG = open('/tmp/config').read()\n"
+        "VALUES = [x for x in range(3)]\n"
+        "pathlib.Path('/tmp/x').write_text('x')\n\n"
+        "def lazy():\n    return open('/tmp/y')\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["ast-summary", str(src), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["totals"]["import_time_effects"] >= 3, data["totals"]
+    kinds = data["flag_counts"]
+    assert kinds.get("import-time-io", 0) >= 2, kinds
+    assert kinds.get("import-time-comprehension", 0) >= 1, kinds
+    for flag in data["flags"]:
+        if flag["kind"].startswith("import-time"):
+            assert flag["line"] <= 7, flag
+
+
+def test_error_triage_flaky_hints(tmp_path: Path):
+    def report(path: Path, test_name: str, failed: bool) -> None:
+        outcome = (
+            f'<failure type="AssertionError" message="intermittent failure">tb</failure>'
+            if failed else ""
+        )
+        path.write_text(
+            '<testsuite name="s" tests="1" failures="1" errors="0" time="0.1">'
+            f'  <testcase classname="t" name="{test_name}" time="0.1">{outcome}</testcase>'
+            '</testsuite>',
+            encoding="utf-8",
+        )
+
+    baseline = tmp_path / "b.xml"
+    current = tmp_path / "c.xml"
+    report(baseline, "test_flaky", failed=False)
+    report(current, "test_flaky", failed=True)
+    proc = _run_cli([
+        "error-triage", str(current), "--compare", str(baseline), "--format", "json",
+    ])
+    assert proc.returncode == 0
+    comp = json.loads(proc.stdout)["comparison"]
+    assert "t::test_flaky" in comp["flaky_hints"], comp
+    assert comp["retry_markers"] == []
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -843,6 +920,9 @@ def _run_standalone() -> int:
         test_deadcode_fixtures_and_entrypoints,
         test_diff_impact_risk_scores,
         test_trace_parse_validation_and_action_timing,
+        test_git_forensics_stale_and_trends,
+        test_ast_summary_import_time_side_effects,
+        test_error_triage_flaky_hints,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

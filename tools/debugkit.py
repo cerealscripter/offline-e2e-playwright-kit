@@ -245,6 +245,43 @@ def parse_python_file(path: Path, root: Path) -> ParsedPythonFile:
 # ---------------------------------------------------------------------------
 
 
+def _import_time_side_effects(tree: ast.Module) -> list[dict[str, Any]]:
+    effects: list[dict[str, Any]] = []
+    io_names = {"open", "system", "popen", "run", "write", "read", "remove", "unlink", "makedirs"}
+
+    def scan(node: ast.AST) -> None:
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Call):
+                func = sub.func
+                if isinstance(func, ast.Name):
+                    name = func.id
+                elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                    name = f"{func.value.id}.{func.attr}"
+                elif isinstance(func, ast.Attribute):
+                    name = func.attr
+                else:
+                    name = type(func).__name__
+                leaf = name.split(".")[-1]
+                kind = "import-time-io" if leaf in io_names else "import-time-call"
+                effects.append({
+                    "line": getattr(sub, "lineno", 0),
+                    "kind": kind,
+                    "detail": f"top-level {name}(...)",
+                })
+            elif isinstance(sub, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                effects.append({
+                    "line": getattr(sub, "lineno", 0),
+                    "kind": "import-time-comprehension",
+                    "detail": f"top-level {type(sub).__name__}",
+                })
+
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        scan(stmt)
+    return effects
+
+
 def analyze_ast_summary(target: Path) -> dict[str, Any]:
     root, py_files, warnings = iter_python_files(target)
     totals = Counter({
@@ -260,6 +297,7 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
         "asserts": 0,
         "bare_excepts": 0,
         "broad_excepts": 0,
+        "import_time_effects": 0,
     })
     files_report: list[dict[str, Any]] = []
     flags: list[dict[str, Any]] = []
@@ -473,6 +511,16 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
         for key in ("functions", "async_functions", "classes", "imports", "loops", "excepts"):
             totals[key] += counts[key]
 
+        for eff in _import_time_side_effects(parsed.tree):
+            totals[eff["kind"]] = totals.get(eff["kind"], 0) + 1
+            totals["import_time_effects"] += 1
+            flags.append({
+                "file": parsed.rel_path,
+                "line": eff["line"],
+                "kind": eff["kind"],
+                "detail": eff["detail"],
+            })
+
         top_symbols.sort(key=lambda s: (s["line"], s["name"], s["kind"]))
         files_report.append({
             "file": parsed.rel_path,
@@ -504,7 +552,8 @@ def format_ast_summary(data: dict[str, Any]) -> str:
             f"Files: {t['files']} (parsed={t['parsed_files']}, errors={t['error_files']}) | "
             f"Functions: {t['functions']} (async={t['async_functions']}) | "
             f"Classes: {t['classes']} | Imports: {t['imports']} | "
-            f"Loops: {t['loops']} | Excepts: {t['excepts']} (bare={t['bare_excepts']}, broad={t['broad_excepts']})"
+            f"Loops: {t['loops']} | Excepts: {t['excepts']} (bare={t['bare_excepts']}, broad={t['broad_excepts']}) | "
+            f"Import-time effects: {t['import_time_effects']}"
         ),
     ]
     if data["flag_counts"]:
@@ -1242,6 +1291,8 @@ def analyze_git_forensics(
     base: str | None = None,
     max_commits: int = 500,
     top: int = 15,
+    stale_days: int = 90,
+    trend_window: int = 10,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
@@ -1263,6 +1314,8 @@ def analyze_git_forensics(
             "ownership": [],
             "commit_cadence": {"by_weekday": {}, "by_hour": {}},
             "extension_stats": [],
+            "stale_files": [],
+            "hotspot_trends": [],
         }
 
     rev_spec = "HEAD"
@@ -1292,6 +1345,7 @@ def analyze_git_forensics(
     cur_commit: dict[str, str] | None = None
     by_weekday: Counter[str] = Counter()
     by_hour: Counter[str] = Counter()
+    commits_file_churn: list[dict[str, int]] = []
 
     for line in log_proc.stdout.splitlines():
         if line.startswith("@@@COMMIT@@@"):
@@ -1312,6 +1366,7 @@ def analyze_git_forensics(
                     pass
                 by_hour[date[11:13]] += 1
 
+            commits_file_churn.append({})
             a_rec = author_stats.setdefault(author, {
                 "author": author,
                 "commits": 0,
@@ -1339,6 +1394,7 @@ def analyze_git_forensics(
             add_s, del_s, fpath = cols
             added = int(add_s) if add_s.isdigit() else 0
             deleted = int(del_s) if del_s.isdigit() else 0
+            commits_file_churn[-1][fpath] = commits_file_churn[-1].get(fpath, 0) + added + deleted
             f_rec = file_stats.setdefault(fpath, {
                 "file": fpath,
                 "commits": 0,
@@ -1429,6 +1485,45 @@ def analyze_git_forensics(
         if commit_count == 0 or cum * 2 >= commit_count:
             break
 
+    stale_files: list[dict[str, Any]] = []
+    today = datetime.date.today()
+    for r in churn_rows:
+        raw_date = r["last_touch"][:10]
+        try:
+            last = datetime.date.fromisoformat(raw_date)
+        except ValueError:
+            continue
+        age = (today - last).days
+        if age >= stale_days:
+            stale_files.append({
+                "file": r["file"],
+                "last_touch": r["last_touch"][:10],
+                "age_days": age,
+                "total_churn": r["total_churn"],
+                "commits": r["commits"],
+            })
+    stale_files.sort(key=lambda s: (-s["age_days"], s["file"]))
+
+    recent_window = commits_file_churn[: max(0, trend_window)]
+    prior_window = commits_file_churn[trend_window: trend_window * 2]
+    trend_acc: dict[str, dict[str, int]] = {}
+    for idx, window in enumerate((prior_window, recent_window)):
+        for rec in window:
+            for f, churn in rec.items():
+                t = trend_acc.setdefault(f, {"prior": 0, "recent": 0})
+                t["prior" if idx == 0 else "recent"] += churn
+    hotspot_trends = [
+        {
+            "file": f,
+            "prior_churn": t["prior"],
+            "recent_churn": t["recent"],
+            "churn_delta": t["recent"] - t["prior"],
+            "trend": "rising" if t["recent"] > t["prior"] else ("falling" if t["recent"] < t["prior"] else "flat"),
+        }
+        for f, t in trend_acc.items()
+    ]
+    hotspot_trends.sort(key=lambda h: (-h["churn_delta"], -h["recent_churn"], h["file"]))
+
     quality_score = (
         round(((commit_count - len(flagged_commits)) / commit_count) * 100.0, 2)
         if commit_count
@@ -1494,6 +1589,10 @@ def analyze_git_forensics(
             "by_hour": dict(sorted(by_hour.items())),
         },
         "extension_stats": extension_stats,
+        "stale_files": stale_files[:top],
+        "hotspot_trends": hotspot_trends[:top],
+        "stale_days": stale_days,
+        "trend_window": trend_window,
     }
 
 
@@ -1540,6 +1639,14 @@ def format_git_forensics(data: dict[str, Any]) -> str:
     if data.get("extension_stats"):
         stats = ", ".join(f"{e['extension']}={e['files']}" for e in data["extension_stats"])
         lines.append(f"Touched file extensions: {stats}")
+    if data.get("stale_files"):
+        lines.append(f"Stale files (>={data.get('stale_days', 90)} days):")
+        for s in data["stale_files"][:10]:
+            lines.append(f"  - {s['file']}: {s['age_days']}d (last={s['last_touch']}, churn={s['total_churn']})")
+    if data.get("hotspot_trends"):
+        lines.append(f"Hotspot trends (last {data.get('trend_window', 10)} vs prior commits):")
+        for h in data["hotspot_trends"][:10]:
+            lines.append(f"  - {h['file']}: {h['trend']} delta={h['churn_delta']} ({h['prior_churn']} -> {h['recent_churn']})")
     return "\n".join(lines)
 
 
@@ -2322,6 +2429,7 @@ def _analyze_error_triage_single(junit_path: Path, top: int = 10) -> dict[str, A
 
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     all_cases: list[dict[str, Any]] = []
+    passing_tests: list[str] = []
     total_failures = 0
     total_errors = 0
 
@@ -2334,6 +2442,8 @@ def _analyze_error_triage_single(junit_path: Path, top: int = 10) -> dict[str, A
         except ValueError:
             dur = 0.0
         all_cases.append({"test": full_name, "time": dur})
+        if not any(any(tc.iter(tag)) for tag in ("failure", "error", "skipped")):
+            passing_tests.append(full_name)
 
         for tag, is_err in (("failure", False), ("error", True)):
             for elem in tc.iter(tag):
@@ -2376,6 +2486,7 @@ def _analyze_error_triage_single(junit_path: Path, top: int = 10) -> dict[str, A
         },
         "root_causes": root_causes[:top],
         "all_root_causes": root_causes,
+        "passing_tests": sorted(passing_tests),
         "slowest_tests": slowest,
     }
 
@@ -2395,6 +2506,28 @@ def analyze_error_triage(
         (r["type"], r["normalized_message"]): r["count"]
         for r in baseline.get("all_root_causes", [])
     }
+    cur_failing = {
+        t for r in data.get("all_root_causes", []) for t in r.get("tests", [])
+    }
+    base_failing = {
+        t for r in baseline.get("all_root_causes", []) for t in r.get("tests", [])
+    }
+    cur_passing = set(data.get("passing_tests", []))
+    base_passing = set(baseline.get("passing_tests", []))
+    flaky_hints = sorted((cur_failing & base_passing) | (base_failing & cur_passing))
+
+    retry_markers: list[dict[str, Any]] = []
+    for label, path in (("current", junit_path), ("baseline", compare_path)):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        retry_hits = sum(
+            len(re.findall(pattern, text, flags=re.IGNORECASE))
+            for pattern in (r"@pytest\.mark\.flaky", r"--reruns\b", r"pytest\.rerun", r"\bretry\b")
+        )
+        if retry_hits:
+            retry_markers.append({"source": label, "file": str(path), "marker_hits": retry_hits})
     current_counts = {
         (r["type"], r["normalized_message"]): r["count"]
         for r in data.get("all_root_causes", [])
@@ -2428,6 +2561,8 @@ def analyze_error_triage(
         "regressed_count": sum(1 for d in deltas if d["status"] in ("new", "regressed")),
         "resolved_count": sum(1 for d in deltas if d["status"] in ("resolved", "improved")),
         "deltas": deltas,
+        "flaky_hints": flaky_hints,
+        "retry_markers": retry_markers,
     }
     return data
 
@@ -2464,6 +2599,10 @@ def format_error_triage(data: dict[str, Any]) -> str:
         )
         for d in comp["deltas"][:10]:
             lines.append(f"  {d['status']:>9} {d['current']} vs {d['baseline']} [{d['type']}] {d['normalized_message']}")
+        if comp.get("flaky_hints"):
+            lines.append(f"  flaky hints: {', '.join(comp['flaky_hints'][:10])}")
+        if comp.get("retry_markers"):
+            lines.append(f"  retry markers: {comp['retry_markers']}")
     return "\n".join(lines)
 
 
@@ -3060,6 +3199,7 @@ def run_selftest() -> dict[str, Any]:
         (pkg / "alpha.py").write_text(
             "import json\n"
             "import subprocess\n"
+            "CONFIG = open('/dev/null').read()\n"
             "from . import beta\n\n"
             "def compute_score(x: int) -> int:\n"
             "    if x > 10 and x < 100:\n"
@@ -3176,11 +3316,13 @@ def run_selftest() -> dict[str, Any]:
             ("ast-summary", ["ast-summary", str(root), "--write-ops", "--repo", str(root)], "Flagged constructs:"),
             ("ast-summary:security", ["ast-summary", str(pkg / "alpha.py"), "--format", "json"], "shell=True"),
             ("ast-summary:excepts", ["ast-summary", str(pkg / "alpha.py"), "--format", "json"], "bare-except"),
+            ("ast-summary:side-effects", ["ast-summary", str(pkg / "alpha.py"), "--format", "json"], "import-time-io"),
             ("complexity", ["complexity", str(pkg), "--write-ops", "--repo", str(root)], "nest="),
             ("imports", ["imports", str(pkg), "--write-ops", "--repo", str(root)], "Cycles detected:"),
             ("imports:chains", ["imports", str(pkg), "--format", "json"], "max_chain_depth"),
             ("deadcode", ["deadcode", str(root), "--write-ops", "--repo", str(root)], "unused_helper"),
             ("git-forensics", ["git-forensics", "--repo", str(root), "--write-ops"], "File ownership"),
+            ("git-forensics:stale", ["git-forensics", "--stale-days", "0", "--repo", str(root)], "Stale files"),
             ("bisect-plan", ["bisect-plan", "v0.1.0", "HEAD", "--repo", str(root), "--write-ops"], "git -C"),
             ("trace-parse:git", ["trace-parse", str(git_trace), "--write-ops", "--repo", str(root)], "built-in: git status"),
             ("trace-parse:git2", ["trace-parse", str(git_trace2), "--repo", str(root)], "Trace2 events:"),
@@ -3332,6 +3474,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_git.add_argument("base", nargs="?", default=None, help="Optional base revision (analyzes <base>..HEAD).")
     p_git.add_argument("--max-commits", type=int, default=500, help="Max commits to inspect (default: 500).")
     p_git.add_argument("--top", type=int, default=15, help="Top N rows per table (default: 15).")
+    p_git.add_argument("--stale-days", type=int, default=90, help="Stale-file age threshold (default: 90).")
+    p_git.add_argument("--trend-window", type=int, default=10, help="Commits per trend window (default: 10).")
 
     p_bis = sub.add_parser("bisect-plan", parents=[sub_common], help="Print a safe git bisect runbook with Python test templates.")
     p_bis.add_argument("good", help="Known-good revision.")
@@ -3425,7 +3569,14 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "git-forensics":
             repo = Path(args.repo) if args.repo else Path.cwd()
-            payload = analyze_git_forensics(repo, base=args.base, max_commits=args.max_commits, top=args.top)
+            payload = analyze_git_forensics(
+                repo,
+                base=args.base,
+                max_commits=args.max_commits,
+                top=args.top,
+                stale_days=args.stale_days,
+                trend_window=args.trend_window,
+            )
             _emit_result(args, payload, format_git_forensics, repo)
             return 0
 
