@@ -46,6 +46,14 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 
 `--json-out` is supported by `--verify-only`, `--check-prompts`, and `--diff-manifest`; parent directories are created automatically.
 
+### Emit a deterministic tool snapshot (`--emit-manifest`)
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --emit-manifest "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-manifest-snapshot.json"
+```
+
+Sorted by tool name with keys `name`, `subcommand`, `module`, `shortcut`, `flags` (booleans `needsfile`/`background`/`confirm`/`noconsole`/`norescan`/`revunmerged`). Two runs are byte-identical, suitable for CI diffing.
+
 ### Audit prompt/token consistency (`--check-prompts`)
 
 ```powershell

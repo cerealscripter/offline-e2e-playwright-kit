@@ -436,6 +436,57 @@ def test_python_path_absolute_venv(tmp_path: Path) -> None:
     )
 
 
+def test_emit_manifest_deterministic_ordering(tmp_path: Path) -> None:
+    first = tmp_path / "first.json"
+    second = tmp_path / "second.json"
+    for out in (first, second):
+        subprocess.run(
+            [
+                sys.executable,
+                str(TOOLS_DIR / "gen_cola_config.py"),
+                "--emit-manifest",
+                str(out),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
+    assert first.read_bytes() == second.read_bytes()
+    rows = json.loads(first.read_text(encoding="utf-8"))
+    names = [row["name"] for row in rows]
+    assert names == sorted(names)
+    assert set(rows[0]) == {"name", "subcommand", "module", "shortcut", "flags"}
+    assert len(rows) == 48
+
+
+def test_emit_manifest_matches_gitconfig_actions(tmp_path: Path) -> None:
+    snapshot = tmp_path / "snapshot.json"
+    subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--emit-manifest",
+            str(snapshot),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    rows = json.loads(snapshot.read_text(encoding="utf-8"))
+    parsed = _git_config_list(ROOT / "cola-tools.gitconfig")
+    cmd_keys = [k for k in parsed if k.endswith(".cmd")]
+    assert len(rows) == len(cmd_keys) == 48
+    for row in rows:
+        key = f"guitool.{row['name']}"
+        assert f"{key}.cmd" in parsed
+        assert f" {row['subcommand']}" in parsed[f"{key}.cmd"]
+        assert parsed[f"{key}.shortcut"] == row["shortcut"]
+
+
 def test_checksum_manifest_multiple_reports_and_clean_dir(tmp_path: Path) -> None:
     stale = tmp_path / "stale.json"
     stale.write_text('{"old": true}', encoding="utf-8")

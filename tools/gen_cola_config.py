@@ -752,6 +752,28 @@ def clean_audit_dir(directory: Path) -> list[str]:
     return removed
 
 
+def write_manifest_snapshot(path: Path, specs: Iterable[ToolSpec]) -> Path:
+    """Write a deterministic, byte-stable JSON snapshot of resolved tools."""
+    rows = [
+        {
+            "name": s.name,
+            "subcommand": s.subcommand,
+            "module": s.module,
+            "shortcut": s.shortcut,
+            "flags": {
+                "needsfile": s.needsfile,
+                "background": s.background,
+                "confirm": s.confirm,
+                "noconsole": s.noconsole,
+                "norescan": s.norescan,
+                "revunmerged": s.revunmerged,
+            },
+        }
+        for s in sorted(specs, key=lambda item: item.name)
+    ]
+    return write_json_artifact(path, rows)
+
+
 def write_checksum_manifest(directory: Path) -> Path:
     """Write SHA256SUMS.txt for all JSON audit reports in a directory."""
     directory = Path(directory)
@@ -1236,6 +1258,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="Preview --install/--uninstall without mutating git config (default)")
     ap.add_argument("--apply", action="store_true", help="Actually mutate git config for --install/--uninstall")
     ap.add_argument("--global-config-file", type=Path, default=None, help="Override target gitconfig file for --install/--uninstall")
+    ap.add_argument("--emit-manifest", type=Path, default=None, help="Write deterministic JSON snapshot of resolved tools and exit")
     ap.add_argument("--dump-manifest", action="store_true", help="Print manifest JSON and exit")
     ap.add_argument("--list-actions", action="store_true", help="Print one line per action (name + module.subcommand) and exit")
     ap.add_argument("--json", action="store_true", help="Emit summary as JSON")
@@ -1254,6 +1277,11 @@ def main(argv: list[str] | None = None) -> int:
         raw_specs = load_manifest(args.manifest)
     else:
         raw_specs = default_manifest()
+
+    if args.emit_manifest:
+        out = write_manifest_snapshot(args.emit_manifest, raw_specs)
+        print(f"[gen-cola-config] manifest snapshot -> {out}")
+        return 0
 
     if args.check_prompts:
         report = check_prompts(raw_specs)
