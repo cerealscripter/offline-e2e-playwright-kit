@@ -88,6 +88,8 @@ python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --bootstrap-r
 
 `--repo-root` must match the actual checkout on the VM so the generated `cmd` paths resolve. For an externally generated portable config, also pass `--portable-token <TOKEN>`; the token is rematerialized to `--repo-root` in memory for round-trip verification (the config file itself is unchanged).
 
+Both chains are documented: the PowerShell chain above targets the Windows host, and the Bash chain targets the offline Linux VM. Use the one that matches the host; both are local-only and make no network calls.
+
 ### Combined human-readable audit view (`--report-summary`)
 
 Reads the four reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json` + `SHA256SUMS.txt`) from `--report-dir` (default `artifacts`) and prints one PASS/FAIL line per check; exit code is nonzero if any check fails or a report is missing/stale. Add `--json-out <path>` to also persist the combined summary as JSON (with `--checksum-manifest` if desired):

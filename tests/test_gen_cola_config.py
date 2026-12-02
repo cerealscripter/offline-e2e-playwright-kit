@@ -500,6 +500,57 @@ def test_tampered_summary_detected_by_checksum(tmp_path: Path) -> None:
     assert expected != actual
 
 
+def test_bootstrap_portable_token_produces_artifacts(tmp_path: Path) -> None:
+    portable_cfg = tmp_path / "external.gitconfig"
+    gcg.generate_config(portable_cfg, gcg.default_manifest(), ROOT, portable=True, portable_token="{{ROOT}}")
+    before = portable_cfg.read_bytes()
+    assert b"{{ROOT}}/tools/" in before
+    report_dir = tmp_path / "artifacts"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir),
+         "--output", str(portable_cfg),
+         "--portable-token", "{{ROOT}}",
+         "--repo-root", str(ROOT),
+         "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    assert set(payload["artifacts"]) == {
+        "cola-manifest-snapshot.json", "cola-verify.json", "cola-prompts.json",
+        "cola-drift.json", "SHA256SUMS.txt",
+    }
+    verify = json.loads((report_dir / "cola-verify.json").read_text(encoding="utf-8"))
+    assert verify["ok"] is True
+    assert verify["keys"] == 165
+    assert verify["portable"] is True
+    assert verify["portable_token"] == "{{ROOT}}"
+    assert portable_cfg.read_bytes() == before
+
+
+def test_bootstrap_portable_token_summary_passes(tmp_path: Path) -> None:
+    portable_cfg = tmp_path / "external.gitconfig"
+    gcg.generate_config(portable_cfg, gcg.default_manifest(), ROOT, portable=True, portable_token="{{ROOT}}")
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir),
+         "--output", str(portable_cfg),
+         "--portable-token", "{{ROOT}}",
+         "--repo-root", str(ROOT)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    summary = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert summary.returncode == 0
+    assert summary.stdout.count("PASS") == 4
+    assert "FAIL" not in summary.stdout
+
+
 def test_docs_linux_vm_chain_snippet_smoke() -> None:
     doc = (ROOT / "docs" / "GIT-COLA-AUTO.md").read_text(encoding="utf-8")
     chain = next(
