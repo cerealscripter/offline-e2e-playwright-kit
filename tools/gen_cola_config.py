@@ -92,10 +92,15 @@ class ToolSpec:
     revunmerged: bool = False
     prompt: str | None = None
     extra_args: tuple[str, ...] = field(default_factory=tuple)
+    function_alias: str | None = None
 
     @classmethod
     def from_dict(cls, raw: dict) -> "ToolSpec":
         subcommand = raw.get("subcommand") if raw.get("subcommand") is not None else raw.get("function")
+        function_alias = None
+        if raw.get("subcommand") is not None and raw.get("function") is not None:
+            if str(raw["function"]) != str(subcommand):
+                function_alias = str(raw["function"])
         if not raw.get("name"):
             raise ValueError(f"Tool entry missing 'name': {raw!r}")
         if not raw.get("module"):
@@ -121,6 +126,7 @@ class ToolSpec:
             revunmerged=bool(raw.get("revunmerged", False)),
             prompt=str(raw["prompt"]) if raw.get("prompt") is not None else None,
             extra_args=tuple(str(x) for x in extra),
+            function_alias=function_alias,
         )
 
     def to_dict(self) -> dict:
@@ -141,6 +147,7 @@ class ToolSpec:
             "revunmerged": self.revunmerged,
             "prompt": self.prompt,
             "extra_args": list(self.extra_args),
+            "function_alias": self.function_alias,
         }
 
 
@@ -942,6 +949,7 @@ def diff_manifest(specs: Iterable[ToolSpec], repo_root: Path) -> dict[str, objec
     discovered: dict[str, sorted] = {}
     configured_but_missing: list[str] = []
     parser_but_unconfigured: list[str] = []
+    alias_mismatches: list[str] = []
     for module in sorted({s.module for s in items}):
         configured[module] = sorted({s.subcommand for s in items if s.module == module})
         script = resolve_module_script(module, repo_root)
@@ -952,7 +960,17 @@ def diff_manifest(specs: Iterable[ToolSpec], repo_root: Path) -> dict[str, objec
         for sub in discovered[module]:
             if sub not in configured[module]:
                 parser_but_unconfigured.append(f"{module}:{sub}")
-    total = len(configured_but_missing) + len(parser_but_unconfigured)
+        for spec in (s for s in items if s.module == module):
+            alias = spec.function_alias
+            if alias and alias != spec.subcommand:
+                alias_mismatches.append(
+                    f"{spec.name}: function={alias!r} conflicts with subcommand={spec.subcommand!r}"
+                )
+    total = (
+        len(configured_but_missing)
+        + len(parser_but_unconfigured)
+        + len(alias_mismatches)
+    )
     return {
         "ok": total == 0,
         "tools": len(items),
@@ -960,6 +978,7 @@ def diff_manifest(specs: Iterable[ToolSpec], repo_root: Path) -> dict[str, objec
         "parser": discovered,
         "configured_but_missing": configured_but_missing,
         "parser_but_unconfigured": parser_but_unconfigured,
+        "alias_mismatches": alias_mismatches,
         "total_drift": total,
     }
 
@@ -1498,6 +1517,8 @@ def main(argv: list[str] | None = None) -> int:
                 print("  - configured but missing: " + line)
             for line in drift["parser_but_unconfigured"]:
                 print("  - parser but unconfigured: " + line)
+            for line in drift["alias_mismatches"]:
+                print("  - alias mismatch: " + line)
         return 0 if drift["ok"] else 1
 
     specs = validate_manifest(raw_specs)

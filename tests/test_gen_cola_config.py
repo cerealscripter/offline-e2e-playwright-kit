@@ -1123,6 +1123,51 @@ def test_three_json_audit_reports_share_schema(tmp_path: Path) -> None:
     assert isinstance(drift["configured"], dict) and isinstance(drift["parser"], dict)
 
 
+def test_diff_manifest_alias_keys_function_and_subcommand(tmp_path: Path) -> None:
+    for key in ("function", "subcommand"):
+        entries = []
+        for spec in gcg.default_manifest():
+            row = {k: v for k, v in spec.to_dict().items() if k not in ("subcommand", "function", "function_alias")}
+            row[key] = spec.subcommand
+            entries.append(row)
+        manifest = tmp_path / f"alias_{key}.json"
+        manifest.write_text(json.dumps(entries), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+             "--manifest", str(manifest), "--diff-manifest", "--json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+        )
+        payload = json.loads(proc.stdout)
+        assert payload["ok"] is True
+        assert payload["total_drift"] == 0
+        assert payload["alias_mismatches"] == []
+
+
+def test_diff_manifest_alias_mismatch_detected(tmp_path: Path) -> None:
+    manifest = tmp_path / "alias_bad.json"
+    manifest.write_text(json.dumps([
+        {
+            "name": "Debug/AST/Conflicting Alias",
+            "module": "debugkit",
+            "function": "ast-summary",
+            "subcommand": "imports",
+            "shortcut": "Ctrl+Shift+Alt+B",
+        }
+    ]), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--manifest", str(manifest), "--diff-manifest", "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is False
+    assert payload["total_drift"] >= 1
+    assert len(payload["alias_mismatches"]) == 1
+    assert "ast-summary" in payload["alias_mismatches"][0]
+    assert "imports" in payload["alias_mismatches"][0]
+
+
 def test_diff_manifest_clean() -> None:
     proc = subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"), "--diff-manifest", "--json"],

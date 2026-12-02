@@ -228,7 +228,7 @@ All 48 shortcuts live in the `Ctrl+Shift+Alt+<key>` namespace (`A-Z`, `0-9`, `F1
 | --- | --- | --- | --- |
 | `name` | string | yes | `Debug/AST/Repo AST Summary`; `/` nests Git Cola menus |
 | `module` | string | yes | `debugkit` or `cola_bridge` (maps to `tools/<module>.py`) |
-| `function` / `subcommand` | string | yes | `ast-summary`, `status`; either key works |
+| `function` / `subcommand` | string | yes | `ast-summary`, `status`; either key works, both normalize to one canonical name — conflicting values are reported by `--diff-manifest` as `alias_mismatches` |
 | `needsfile` | bool | no | `true` → only enabled when a file is selected (also sets `FILENAME`) |
 | `background` | bool | no | `true` → async (`core.fork`), implies `noconsole`/`norescan` |
 | `confirm` | bool | no | `true` → ask before running (ignored when a prompt is set) |
