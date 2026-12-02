@@ -229,3 +229,27 @@ Round 2: verify VM Python pins (from parent-provided text), draft `action-manife
 **RISKS:** counts are a snapshot amid concurrent BUILD edits; no pytest run (host lacks pytest). Only this file edited/committed; no push.
 
 **NEXT:** coordinator fixes listed lines; next scout round rechecks after those edits land. Awaiting explicit STOP.
+
+---
+
+## ROUND 4 — 2026-12-01 (closure check, commits 9fae27b + c39f373)
+
+**CLOSED (verified text + live count):**
+- 48 actions / 165 keys — `README.md:90,107,109,172,256,278,279` (live `cola-tools.gitconfig` = 48/165).
+- 120 sources — `README.md:9,26,105,235,276` (live `AWESOME-SOURCES.md` = 120 rows).
+- 96 test funcs — `README.md:259` (matches coordinator snapshot).
+- 26/26 debugkit tests — `README.md:254`.
+- 50-chapter "Done" removed — `README.md:111` now "TOC 50 chapters; 1-9 written"; `:275` now "In progress ... 9/50 chapters written, 41 outlined".
+- sh -c/DIRNAME note correct — `README.md:184` (`cola/cmds.py`, `['sh','-c',cmd]`, DIRNAME).
+- `cola/guitools.py` → `cola/cmds.py::RunConfigAction.do` — `docs/AWESOME-SOURCES.md:140`.
+
+**STILL OPEN (missed by coordinator):**
+- `README.md:182` — `verify 46 [guitool "Debug/..."] actions` → should be 48.
+- `README.md:257` — `37/37 debugkit + 9/9 bridge subcommands` → 39 debugkit tools / 12 subparsers.
+
+**NEW DRIFT (concurrent BUILD edits after coordinator snapshot):**
+- live test funcs **106** (README:259 says 96); debugkit tests **27** (`:254` says 26/26); gen_cola_config tests **35** (`:256` says 31/31).
+
+**RISKS:** counts snapshot amid concurrent edits; no pytest run (host lacks pytest). Only this file committed; no push.
+
+**NEXT:** coordinator fixes `README.md:182,257` and refreshes test counts; next scout round rechecks. Awaiting explicit STOP.
