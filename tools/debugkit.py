@@ -334,7 +334,7 @@ def _cycle_risk_imports(tree: ast.Module) -> list[dict[str, Any]]:
     return sorted(out, key=lambda x: (x["line"], x["module"], x["context"]))
 
 
-def analyze_ast_summary(target: Path) -> dict[str, Any]:
+def analyze_ast_summary(target: Path, mutation_hints: bool = False) -> dict[str, Any]:
     root, py_files, warnings = iter_python_files(target)
     totals = Counter({
         "files": 0,
@@ -604,6 +604,24 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
                 "kind": eff["kind"],
                 "detail": eff["detail"],
             })
+
+        if mutation_hints:
+            for node in ast.walk(parsed.tree):
+                if isinstance(node, ast.Compare):
+                    ops = ", ".join(type(op).__name__ for op in node.ops)
+                    flags.append({
+                        "file": parsed.rel_path,
+                        "line": node.lineno,
+                        "kind": "mutation-candidate",
+                        "detail": f"comparison [{ops}] at line {node.lineno}",
+                    })
+                elif isinstance(node, ast.BoolOp):
+                    flags.append({
+                        "file": parsed.rel_path,
+                        "line": node.lineno,
+                        "kind": "mutation-candidate",
+                        "detail": f"boolean operator {type(node.op).__name__}",
+                    })
 
         for async_fn in ast.walk(parsed.tree):
             if not isinstance(async_fn, ast.AsyncFunctionDef):
@@ -1001,7 +1019,7 @@ def _longest_import_chains(graph: dict[str, list[str]], limit: int = 10) -> list
     return chains[:limit]
 
 
-def analyze_imports(target: Path, layers: list[str] | None = None) -> dict[str, Any]:
+def analyze_imports(target: Path, layers: list[str] | None = None, cost: bool = False) -> dict[str, Any]:
     root, py_files, warnings = iter_python_files(target)
     errors: list[dict[str, str]] = []
 
@@ -1157,6 +1175,22 @@ def analyze_imports(target: Path, layers: list[str] | None = None) -> dict[str, 
                     })
         layer_violations.sort(key=lambda v: (v["from"], v["to"]))
 
+    import_cost: list[dict[str, Any]] = []
+    if cost:
+        for entry in per_file:
+            p = root / entry["file"]
+            parsed = parse_python_file(p, root)
+            effects = _import_time_side_effects(parsed.tree) if parsed.tree is not None else []
+            top_stmts = len(parsed.tree.body) if parsed.tree is not None else 0
+            import_cost.append({
+                "module": entry["module"],
+                "file": entry["file"],
+                "top_level_statements": top_stmts,
+                "import_time_effects": len(effects),
+                "cost_score": top_stmts + 5 * len(effects),
+            })
+        import_cost.sort(key=lambda r: (-r["cost_score"], r["file"]))
+
     license_hints = [
         {
             "module": module,
@@ -1179,6 +1213,7 @@ def analyze_imports(target: Path, layers: list[str] | None = None) -> dict[str, 
         "stdlib": sorted(stdlib_used),
         "external": sorted(external_used),
         "license_hints": license_hints,
+        "import_cost": import_cost,
         "files": per_file,
         "errors": errors,
         "warnings": warnings,
@@ -1196,6 +1231,13 @@ def format_imports(data: dict[str, Any]) -> str:
         f"External packages: {', '.join(data['external']) if data['external'] else 'none'}",
         f"Stdlib modules: {', '.join(data['stdlib']) if data['stdlib'] else 'none'}",
     ]
+    if data.get("import_cost"):
+        lines.append("Import-time cost ranking (statements + 5x side effects):")
+        for c in data["import_cost"][:10]:
+            lines.append(
+                f"  - {c['file']}: score={c['cost_score']} "
+                f"stmts={c['top_level_statements']} effects={c['import_time_effects']}"
+            )
     if data.get("license_hints"):
         lines.append("License-risk hints (heuristic; verify manually):")
         for h in data["license_hints"]:
@@ -1555,6 +1597,7 @@ def analyze_git_forensics(
     exit_risk: bool = False,
     blob_risk: bool = False,
     blob_threshold: int = 100000,
+    decay: bool = False,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
@@ -1921,6 +1964,24 @@ def analyze_git_forensics(
             if blob["bytes"] > blob_threshold
         ]
 
+    if decay and not result.get("empty_repo"):
+        decay_rows: list[dict[str, Any]] = []
+        for r in churn_rows:
+            raw_date = r["last_touch"][:10]
+            try:
+                age = (datetime.date.today() - datetime.date.fromisoformat(raw_date)).days
+            except ValueError:
+                continue
+            decay_rows.append({
+                "file": r["file"],
+                "age_days": age,
+                "commits": r["commits"],
+                "total_churn": r["total_churn"],
+                "decay_score": round(max(0, age) / (1 + r["total_churn"] / 10.0), 2),
+            })
+        decay_rows.sort(key=lambda d: (-d["decay_score"], d["file"]))
+        result["file_decay"] = decay_rows[:top]
+
     return result
 
 
@@ -1996,6 +2057,12 @@ def format_git_forensics(data: dict[str, Any]) -> str:
         lines.append("Large-blob path risks:")
         for b in data["blob_path_risks"][:10]:
             lines.append(f"  - {b['path']}: {b['bytes']} bytes ({b['oid']}) — {b['reason']}")
+    if data.get("file_decay") is not None:
+        lines.append("File-age decay scores (older + low churn = higher risk):")
+        for d in data["file_decay"][:10]:
+            lines.append(
+                f"  - {d['file']}: decay={d['decay_score']} age={d['age_days']}d churn={d['total_churn']}"
+            )
     return "\n".join(lines)
 
 
@@ -4150,6 +4217,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_ast = sub.add_parser("ast-summary", parents=[sub_common], help="Summarize Python AST counts, symbols, and risky constructs.")
     p_ast.add_argument("path", help="Python file or directory to scan.")
+    p_ast.add_argument("--mutation-hints", action="store_true", help="Flag comparisons/boolean ops as mutation-test candidates.")
 
     p_cmp = sub.add_parser("complexity", parents=[sub_common], help="Rank functions by cyclomatic-ish AST complexity.")
     p_cmp.add_argument("path", help="Python file or directory to scan.")
@@ -4160,6 +4228,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp = sub.add_parser("imports", parents=[sub_common], help="Build local import graph, detect cycles, classify stdlib vs external.")
     p_imp.add_argument("path", help="Python file or directory to scan.")
     p_imp.add_argument("--layers", default=None, help="Comma-separated package prefixes, high level first.")
+    p_imp.add_argument("--cost", action="store_true", help="Rank modules by import-time work heuristic.")
 
     p_dead = sub.add_parser("deadcode", parents=[sub_common], help="Find defined-but-unreferenced top-level functions/classes (heuristic).")
     p_dead.add_argument("path", help="Python file or directory to scan.")
@@ -4175,6 +4244,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_git.add_argument("--exit-risk", action="store_true", help="Report author exit-risk signals (revert streaks, stalled hot files).")
     p_git.add_argument("--blob-risk", action="store_true", help="Flag large historical blobs by tracked path.")
     p_git.add_argument("--blob-threshold", type=int, default=100000, help="Blob-risk byte threshold (default: 100000).")
+    p_git.add_argument("--decay", action="store_true", help="Score file-age decay risk (older + low churn).")
 
     p_bis = sub.add_parser("bisect-plan", parents=[sub_common], help="Print a safe git bisect runbook with Python test templates.")
     p_bis.add_argument("good", help="Known-good revision.")
@@ -4254,7 +4324,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if cmd == "ast-summary":
             target = Path(args.path)
-            payload = analyze_ast_summary(target)
+            payload = analyze_ast_summary(target, mutation_hints=args.mutation_hints)
             _emit_result(args, payload, format_ast_summary, Path(args.repo) if args.repo else target)
             return 0
 
@@ -4267,7 +4337,7 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "imports":
             target = Path(args.path)
             layers = [p.strip() for p in args.layers.split(",") if p.strip()] if args.layers else None
-            payload = analyze_imports(target, layers=layers)
+            payload = analyze_imports(target, layers=layers, cost=args.cost)
             _emit_result(args, payload, format_imports, Path(args.repo) if args.repo else target)
             return 0
 
@@ -4290,6 +4360,7 @@ def main(argv: list[str] | None = None) -> int:
                 exit_risk=args.exit_risk,
                 blob_risk=args.blob_risk,
                 blob_threshold=args.blob_threshold,
+                decay=args.decay,
             )
             _emit_result(args, payload, format_git_forensics, repo)
             return 0

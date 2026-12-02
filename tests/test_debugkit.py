@@ -1424,6 +1424,67 @@ def test_deadcode_fixture_param_attribution(tmp_path: Path):
     assert "param_value" not in names, names
 
 
+def test_ast_summary_mutation_hints(tmp_path: Path):
+    src = tmp_path / "mut.py"
+    src.write_text(
+        "def check(a, b):\n"
+        "    if a > b and a == 0:\n"
+        "        return True\n"
+        "    return False\n",
+        encoding="utf-8",
+    )
+    plain = _run_cli(["ast-summary", str(src), "--format", "json"])
+    assert "mutation-candidate" not in json.loads(plain.stdout)["flag_counts"]
+    flagged = _run_cli(["ast-summary", str(src), "--mutation-hints", "--format", "json"])
+    assert flagged.returncode == 0
+    counts = json.loads(flagged.stdout)["flag_counts"]
+    assert counts.get("mutation-candidate", 0) >= 2, counts
+    txt = _run_cli(["ast-summary", str(src), "--mutation-hints"])
+    assert "mutation-candidate" in txt.stdout
+
+
+def test_imports_cost_ranking(tmp_path: Path):
+    (tmp_path / "heavy.py").write_text(
+        "import json\n"
+        "CONFIG = open('/tmp/x').read()\n"
+        "OTHER = open('/tmp/y').read()\n"
+        "X = 1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "light.py").write_text("Y = 2\n", encoding="utf-8")
+    proc = _run_cli(["imports", str(tmp_path), "--cost", "--format", "json"])
+    assert proc.returncode == 0
+    costs = json.loads(proc.stdout)["import_cost"]
+    assert costs[0]["file"] == "heavy.py"
+    assert costs[0]["import_time_effects"] >= 2
+    assert costs[0]["cost_score"] > costs[-1]["cost_score"]
+    txt = _run_cli(["imports", str(tmp_path), "--cost"])
+    assert "Import-time cost ranking" in txt.stdout
+
+
+def test_git_forensics_file_decay(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    cold = repo / "cold.py"
+    cold.write_text("x = 0\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    hot = repo / "hot.py"
+    hot.write_text("y = 0\n", encoding="utf-8")
+    for i in range(3):
+        hot.write_text(f"y = {i}\n", encoding="utf-8")
+        debugkit.run_git(repo, "add", ".", check=True)
+        debugkit.run_git(repo, "commit", "-m", f"fix: hot {i}", check=True)
+    proc = _run_cli(["git-forensics", "--decay", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    decay = json.loads(proc.stdout)["file_decay"]
+    assert decay[0]["file"] == "cold.py", decay
+    assert decay[0]["decay_score"] >= decay[-1]["decay_score"]
+    txt = _run_cli(["git-forensics", "--decay", "--repo", str(repo)])
+    assert "File-age decay scores" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1499,6 +1560,9 @@ def _run_standalone() -> int:
         test_diff_impact_priority_ranking,
         test_trace_parse_git_trace_argv_anomalies,
         test_deadcode_fixture_param_attribution,
+        test_ast_summary_mutation_hints,
+        test_imports_cost_ranking,
+        test_git_forensics_file_decay,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
