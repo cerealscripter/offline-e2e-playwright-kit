@@ -53,3 +53,49 @@
 ## NEXT
 
 Continue persistent rounds: re-run checks 1-8, re-run both standalone test files, and watch for regressions in subcommand mapping, manifest checksums, and git push state. Report only; do not fix. Stop on explicit STOP from parent.
+
+---
+
+# ROUND 2 SNAPSHOT — 2026-12-01 (post SCOUT-FINDINGS / VERIFY round 1)
+
+**Scope honored:** no WSL, no DA-Ubuntu, no Ubuntu-24.04, no Firefox/Edge/IE interaction or data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. READ-ONLY except this report.
+
+**Moving target:** repo advanced during this round: HEAD 45463b7 -> a418927 -> b90f537 (`HEAD=b90f537f794ad62e722e6a9d770f09a1c75f2ae4`). `git status --short` at final check showed ` M tests/test_debugkit.py` and ` M tools/debugkit.py` (BUILD A/B round-3 edits still in flight). `git rev-list --left-right --count origin/main...HEAD` -> `0 0`. Remote unchanged: `https://github.com/cerealscripter/offline-e2e-playwright-kit.git`. Round-1 report commit `ac81780` is present in history.
+
+## Round-2 check table
+
+| Check | Result | Exact command + output excerpt | Severity | Owner |
+|-------|--------|--------------------------------|----------|-------|
+| R2-1 gitconfig parse (root + docs) | PASS | Python wrapper over `git config --file <f> --list`: `GITCONFIG_FILES: ['cola-e2e.gitconfig', 'cola-tools.gitconfig']`; `FILE cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shortcuts=0`, `STDERR: ''`; `FILE cola-tools.gitconfig rc=0 pairs=165 cmds=48 shortcuts=48`, `STDERR: ''` | — | — |
+| R2-2 no shell tokens / python prefix | PASS | same scan: `BAD_CMDS: []` on both files (checks `sh -c, awk, sed, grep, bash, curl, wget` + `startswith("python ")`) | — | — |
+| R2-3 no duplicate names/shortcuts | PASS | `DUP_TOOL_NAMES: []  DUP_SHORTCUTS: []` for both files | — | — |
+| R2-4 no bare `#` truncation | PASS | `INLINE_COMMENT_MARKERS: []` on all value lines; exact round-trip: `python tools/gen_cola_config.py --verify-only --strict` -> `[gen-cola-config] verified: 48 tools, 165 keys`, `RC=0` | — | — |
+| R2-5 py_compile all `.py` (incl. uncommitted BUILD edits) | PASS | `$env:PYTHONPYCACHEPREFIX=...; python -m py_compile <each>` -> `PY_COMPILE_TOTAL=27 FAILS=0` (run twice: with 5 modified files and again with 2 modified files) | — | — |
+| R2-6 pytest collect root | BLOCKED | `python -m pytest --collect-only -q` -> `No module named pytest`, `RC=1` | P2 | environment |
+| R2-7 pytest collect mega-guide/tests | BLOCKED | `python -m pytest --collect-only -q mega-guide\tests` -> `No module named pytest`, `RC=1` | P2 | environment |
+| R2-8 AST fallback collection | PASS | stdlib `ast.parse` (`encoding="utf-8-sig"` needed: `test_gen_cola_config.py` starts with U+FEFF BOM, which `py_compile` handles natively) -> `AST_TEST_FILES= 18 AST_TEST_FUNCTIONS= 69` | — | — |
+| R2-9 standalone tests | PASS (final) | `python tests/test_gen_cola_config.py` -> `ALL 12 TESTS PASSED`, `RC=0`; `python tests/test_debugkit.py` -> `Summary: 10/10 passed, 0 failed`, `RC=0` | — | — |
+| R2-10 XLSX / bundle integrity | PASS | `mega-guide\SETUP.xlsx testzip= None sheet_tags= 8`; `mega-guide\dist\SETUP.xlsx testzip= None sheet_tags= 8`; `BUNDLE testzip= None entries= 13` | — | — |
+| R2-11 manifest checksums after commits | PASS | `MANIFEST entries= 9 file_count= 9 MISMATCHES= []`; `SHA256SUMS_MATCH_MANIFEST= True sums= 9 manifest= 9` | — | — |
+| R2-12 offline invariants (config/test files) | PASS w/ review flag | ripgrep `*.{py,gitconfig,toml,txt,json,sh,cfg,ini,yml,yaml}`: 4 hits, all policy text (`tools/cola_bridge.py:9`, `mega-guide/tools/build_xlsx.py:52`, `.github/ISSUE_TEMPLATE/bug_report.yml:58`, `.../feature_request.yml:42`). No invocation of forbidden browsers/WSL | P2 | docs owner |
+| R2-13 SCOUT-FINDINGS link integrity | PASS | Markdown-link scan: `docs/SCOUT-FINDINGS.md links= 0 local= 0 broken_local= []` (uses plain table URLs, not markdown links); `docs/DEBUGGING-PLAYBOOK.md links= 27 local= 17 broken_local= []`; `README.md links= 96 local= 73 broken_local= []`; `docs/GIT-COLA-AUTO.md links= 0`. Inbound links exist: `README.md:172` -> `[docs/SCOUT-FINDINGS.md](docs/SCOUT-FINDINGS.md)` and `[docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md)`; `DEBUGGING-PLAYBOOK.md:451,490,491`; `CHANGELOG.md:15,16`; `README.md:184` anchors `docs/SCOUT-FINDINGS.md#43-verified-env-injection--new-findings` | — | — |
+| R2-14 SCOUT doc corrections reflected in docs | PASS (docs) / OPEN (code) | `sh -c` correction present: `README.md:184`, `DEBUGGING-PLAYBOOK.md:460,473`, `GIT-COLA-AUTO.md:5`, `CHANGELOG.md:15`, `SCOUT-FINDINGS.md:11,112,113,139,152`. `DIRNAME` injection documented: `README.md:184`, `DEBUGGING-PLAYBOOK.md:460,473`. **However `grep -i DIRNAME` over `*.py` -> `No matches found`: `cola_bridge.py::env()` does not yet capture `DIRNAME`**, despite SCOUT-FINDINGS.md:113 recommending it | P2 (open action item) | BUILD A / bridge owner |
+| R2-15 configured subcommands valid (attack test) | PASS | `PARSER_CHOICES= 12 [...]`; `CONFIGURED_DEBUGKIT= 39 unique= 12`; `CONFIGURED_NOT_IN_PARSER= []`; `PARSER_UNUSED= []` (all 12 parser choices now used; 39 debugkit + 9 bridge = 48 tools) | — | — |
+
+## Round-2 attack tests / regressions
+
+1. **Strict-mode test transient.** Mid-round `python tests/test_gen_cola_config.py` failed: `TypeError: can only concatenate str (not "NoneType") to str` at `test_strict_mode_detects_missing_subcommands` line 462 (`combined = fail_proc.stdout + fail_proc.stderr`). Direct isolated repro of the same `subprocess.run(..., capture_output=True, text=True, encoding="utf-8")` returned `stdout_type= str stderr_type= str` and `stderr= 'Traceback ...'`. Instrumented `_run_standalone()` then produced `ALL 12 TESTS PASSED`, `STANDALONE RC= 0`, and a plain re-run produced `ALL 12 TESTS PASSED`, `RC=0`. Classified as a mid-edit transient while BUILD B rewrote the test; no residual defect. Re-check next round.
+2. **BOM parse artifact.** `ast.parse(open(f,encoding="utf-8").read())` raised `SyntaxError: invalid non-printable character U+FEFF` on `tests/test_gen_cola_config.py`; `py_compile` still passes. Re-run with `encoding="utf-8-sig"` -> 69 test functions. Harmless BOM, but worth normalizing (P2).
+3. **Stale checksum / shell token / shortcut collision / round-trip corruption:** all re-tested in R2-2/3/4/11 — no findings.
+4. **DIRNAME gap (new, P2):** documentation updated but code not; SCOUT-FINDINGS.md:113 action item remains unimplemented.
+
+## Round-2 residual risks
+
+- P2: pytest collection still NOT VERIFIED on this host (`No module named pytest`); AST fallback and standalone runners pass, but pyproject `addopts` plugin options (`--browser`, `--cov`, etc.) remain unexercised.
+- P2: `DIRNAME` not captured by `cola_bridge.py::env()`; 48 tools still function, but Git Cola's injected `DIRNAME` is ignored.
+- P2: UTF-8 BOM in `tests/test_gen_cola_config.py` (compile-safe, AST-hostile).
+- P1-if-regressed: mid-edit transient test failure observed; re-run required in each round.
+
+## NEXT (round 3)
+
+Re-run the full battery at the then-current HEAD; specifically re-check `test_gen_cola_config.py` 12/12, `test_debugkit.py` 10/10, `DIRNAME` code capture, 48-tool round-trip, manifest SHA-256, and push state. No fixes by this verifier; report only. Stop only on explicit human STOP.
