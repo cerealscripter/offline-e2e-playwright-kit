@@ -334,7 +334,12 @@ def _cycle_risk_imports(tree: ast.Module) -> list[dict[str, Any]]:
     return sorted(out, key=lambda x: (x["line"], x["module"], x["context"]))
 
 
-def analyze_ast_summary(target: Path, mutation_hints: bool = False, decorator_audit: bool = False) -> dict[str, Any]:
+def analyze_ast_summary(
+    target: Path,
+    mutation_hints: bool = False,
+    decorator_audit: bool = False,
+    comprehension_audit: bool = False,
+) -> dict[str, Any]:
     root, py_files, warnings = iter_python_files(target)
     totals = Counter({
         "files": 0,
@@ -618,6 +623,38 @@ def analyze_ast_summary(target: Path, mutation_hints: bool = False, decorator_au
                             "kind": "decorator-side-effect",
                             "detail": f"decorator {name}(...) evaluated at import time on {node.name}",
                         })
+
+        if comprehension_audit:
+            for node in ast.walk(parsed.tree):
+                if not isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                    continue
+                safe_calls = {
+                    "range", "str", "int", "float", "len", "enumerate", "zip",
+                    "sorted", "list", "set", "dict", "tuple", "abs", "min", "max", "sum",
+                }
+
+                def call_name(call: ast.Call) -> str:
+                    if isinstance(call.func, ast.Name):
+                        return call.func.id
+                    if isinstance(call.func, ast.Attribute):
+                        return call.func.attr
+                    return ""
+
+                calls = [
+                    n for n in ast.walk(node)
+                    if isinstance(n, ast.Call) and n is not node and call_name(n) not in safe_calls
+                ]
+                nested = [
+                    n for n in ast.walk(node)
+                    if n is not node and isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp))
+                ]
+                if calls or nested:
+                    flags.append({
+                        "file": parsed.rel_path,
+                        "line": node.lineno,
+                        "kind": "comprehension-side-effect",
+                        "detail": f"{type(node).__name__}: calls={len(calls)} nested_comprehensions={len(nested)}",
+                    })
 
         if mutation_hints:
             for node in ast.walk(parsed.tree):
@@ -1666,6 +1703,7 @@ def analyze_git_forensics(
     blob_threshold: int = 100000,
     decay: bool = False,
     pairing: bool = False,
+    size_dist: bool = False,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
@@ -2093,6 +2131,32 @@ def analyze_git_forensics(
             for (a, b), count in sorted(pair_counter.items(), key=lambda x: (-x[1], x[0]))
         ][:top]
 
+    if size_dist and not result.get("empty_repo"):
+        sizes = sorted(sum(rec.values()) for rec in commits_file_churn)
+        if sizes:
+            mid = len(sizes) // 2
+            median = sizes[mid] if len(sizes) % 2 else round((sizes[mid - 1] + sizes[mid]) / 2.0, 2)
+            p95_idx = min(len(sizes) - 1, math.ceil(0.95 * len(sizes)) - 1)
+            buckets: Counter[str] = Counter()
+            for size in sizes:
+                if size == 0:
+                    buckets["0"] += 1
+                elif size <= 10:
+                    buckets["1-10"] += 1
+                elif size <= 100:
+                    buckets["11-100"] += 1
+                elif size <= 1000:
+                    buckets["101-1000"] += 1
+                else:
+                    buckets[">1000"] += 1
+            result["commit_size_distribution"] = {
+                "commits": len(sizes),
+                "median_lines": median,
+                "p95_lines": sizes[p95_idx],
+                "max_lines": sizes[-1],
+                "histogram": dict(sorted(buckets.items())),
+            }
+
     return result
 
 
@@ -2183,6 +2247,12 @@ def format_git_forensics(data: dict[str, Any]) -> str:
         lines.append("Author pairing (shared files):")
         for p in data["author_pairing"][:10]:
             lines.append(f"  - {p['author_a']} + {p['author_b']}: {p['shared_files']} shared files")
+    if data.get("commit_size_distribution"):
+        sd = data["commit_size_distribution"]
+        lines.append(
+            f"Commit size distribution: median={sd['median_lines']} p95={sd['p95_lines']} "
+            f"max={sd['max_lines']} histogram={sd['histogram']}"
+        )
     return "\n".join(lines)
 
 
@@ -2839,12 +2909,34 @@ def _action_profile(data: dict[str, Any], top: int) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda r: (-r["seconds"], r["action"]))[:top]
 
 
+def _zip_integrity(file_path: Path) -> dict[str, Any]:
+    corrupted: list[str] = []
+    try:
+        with zipfile.ZipFile(file_path, "r") as zf:
+            bad = zf.testzip()
+            if bad:
+                corrupted.append(bad)
+            for info in zf.infolist():
+                try:
+                    zf.read(info.filename)
+                except (zipfile.BadZipFile, OSError, RuntimeError):
+                    if info.filename not in corrupted:
+                        corrupted.append(info.filename)
+    except (zipfile.BadZipFile, OSError) as exc:
+        return {"status": "FAIL", "error": str(exc), "corrupted_members": corrupted}
+    return {
+        "status": "PASS" if not corrupted else "FAIL",
+        "corrupted_members": sorted(corrupted),
+    }
+
+
 def analyze_trace_parse(
     file_path: Path,
     kind: str = "auto",
     profile: int = 10,
     allow_hosts: list[str] | None = None,
     screenshot_outliers: bool = False,
+    integrity: bool = False,
 ) -> dict[str, Any]:
     if not file_path.exists():
         raise FileNotFoundError(f"Trace file does not exist: {file_path}")
@@ -2889,6 +2981,8 @@ def analyze_trace_parse(
 
     if chosen == "playwright-zip":
         data = _parse_playwright_zip(file_path)
+        if integrity:
+            data["zip_integrity"] = _zip_integrity(file_path)
         if not screenshot_outliers:
             data["screenshot_outliers"] = []
         data["profile"] = _action_profile(data, profile)
@@ -2992,6 +3086,12 @@ def format_trace_parse(data: dict[str, Any]) -> str:
             f"Screenshots: {data['screenshots']} | NDJSON records: {data['ndjson_records']}"
         )
         lines.append(f"Event types: {data['event_types'] or 'none'}")
+        if data.get("zip_integrity"):
+            zi = data["zip_integrity"]
+            lines.append(
+                f"  ZIP CRC integrity: [{zi['status']}] corrupted={zi['corrupted_members']}"
+                + (f" error={zi['error']}" if zi.get("error") else "")
+            )
         if data.get("screenshot_outliers"):
             lines.append("Screenshot size outliers (> mean + 2 stdev):")
             for s in data["screenshot_outliers"][:10]:
@@ -4511,6 +4611,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ast.add_argument("path", help="Python file or directory to scan.")
     p_ast.add_argument("--mutation-hints", action="store_true", help="Flag comparisons/boolean ops as mutation-test candidates.")
     p_ast.add_argument("--decorator-audit", action="store_true", help="Flag decorators evaluated at import time.")
+    p_ast.add_argument("--comprehension-audit", action="store_true", help="Flag comprehensions with calls or nested comprehensions.")
 
     p_cmp = sub.add_parser("complexity", parents=[sub_common], help="Rank functions by cyclomatic-ish AST complexity.")
     p_cmp.add_argument("path", help="Python file or directory to scan.")
@@ -4540,6 +4641,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_git.add_argument("--blob-threshold", type=int, default=100000, help="Blob-risk byte threshold (default: 100000).")
     p_git.add_argument("--decay", action="store_true", help="Score file-age decay risk (older + low churn).")
     p_git.add_argument("--pairing", action="store_true", help="Report author pairs sharing files.")
+    p_git.add_argument("--size-dist", action="store_true", help="Commit changed-lines histogram with median/p95.")
 
     p_bis = sub.add_parser("bisect-plan", parents=[sub_common], help="Print a safe git bisect runbook with Python test templates.")
     p_bis.add_argument("good", help="Known-good revision.")
@@ -4564,6 +4666,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--profile", type=int, default=10, help="Top-N slowest actions/tests profile (default: 10).")
     p_tr.add_argument("--allow-hosts", default=None, help="Comma-separated non-loopback hosts allowed in Playwright traces.")
     p_tr.add_argument("--screenshot-outliers", action="store_true", help="Report oversized Playwright screenshots.")
+    p_tr.add_argument("--integrity", action="store_true", help="Validate Playwright trace ZIP CRC/checksums.")
 
     p_err = sub.add_parser("error-triage", parents=[sub_common], help="Group JUnit XML failures/errors by root cause and rank slowest tests.")
     p_err.add_argument("junit_xml", help="Path to JUnit XML report.")
@@ -4625,6 +4728,7 @@ def main(argv: list[str] | None = None) -> int:
                 target,
                 mutation_hints=args.mutation_hints,
                 decorator_audit=args.decorator_audit,
+                comprehension_audit=args.comprehension_audit,
             )
             _emit_result(args, payload, format_ast_summary, Path(args.repo) if args.repo else target)
             return 0
@@ -4669,6 +4773,7 @@ def main(argv: list[str] | None = None) -> int:
                 blob_threshold=args.blob_threshold,
                 decay=args.decay,
                 pairing=args.pairing,
+                size_dist=args.size_dist,
             )
             _emit_result(args, payload, format_git_forensics, repo)
             return 0
@@ -4691,6 +4796,7 @@ def main(argv: list[str] | None = None) -> int:
                 profile=args.profile,
                 allow_hosts=allowed,
                 screenshot_outliers=args.screenshot_outliers,
+                integrity=args.integrity,
             )
             _emit_result(args, payload, format_trace_parse, Path(args.repo) if args.repo else fpath)
             return 0
