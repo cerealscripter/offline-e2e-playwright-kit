@@ -1,4 +1,4 @@
-# Git Cola Auto-Generated Debug & E2E Toolkit (`cola-tools.gitconfig`)
+﻿# Git Cola Auto-Generated Debug & E2E Toolkit (`cola-tools.gitconfig`)
 
 `tools/gen_cola_config.py` generates `cola-tools.gitconfig` with 48 `[guitool "Debug/..."]` actions across five menu trees (`Debug/AST/`, `Debug/Git/`, `Debug/E2E/`, `Debug/Trace/`, `Debug/Impact/`), routing into `tools/debugkit.py` and `tools/cola_bridge.py`.
 
@@ -68,17 +68,17 @@ Chain snapshot emission, stale-file cleanup, and checksum generation in one audi
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --emit-manifest "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-manifest-snapshot.json" --checksum-manifest --clean-audit-dir
 ```
 
-Stale-snapshot detection: `SHA256SUMS.txt` pins the exact bytes of `cola-manifest-snapshot.json`. If a manifest/tool change is not re-emitted, the digest recorded in `SHA256SUMS.txt` will no longer match the on-disk snapshot — re-emit and regenerate the checksum after every generator/manifest change; do not treat an old `SHA256SUMS.txt` as valid just because it exists.
+Stale-snapshot detection: `SHA256SUMS.txt` pins the exact bytes of `cola-manifest-snapshot.json`. If a manifest/tool change is not re-emitted, the digest recorded in `SHA256SUMS.txt` will no longer match the on-disk snapshot â€” re-emit and regenerate the checksum after every generator/manifest change; do not treat an old `SHA256SUMS.txt` as valid just because it exists.
 
 ### Fresh-checkout prelude (`--bootstrap-reports`)
 
-On a fresh checkout (or after deleting `artifacts/`), `--report-summary` has no inputs until the audit reports are generated. Run this first — it executes verify+strict, check-prompts, diff-manifest, module registry inspection, and checksum generation in one local-only call into six artifacts (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json`, `cola-modules.json`, `SHA256SUMS.txt`):
+On a fresh checkout (or after deleting `artifacts/`), `--report-summary` has no inputs until the audit reports are generated. Run this first â€” it executes verify+strict, check-prompts, diff-manifest, module registry inspection, and checksum generation in one local-only call into six artifacts (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json`, `cola-modules.json`, `SHA256SUMS.txt`):
 
 ```powershell
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --bootstrap-reports "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json
 ```
 
-`--report-summary` requires the four audit/snapshot artifacts; it ignores `cola-modules.json` gracefully but `SHA256SUMS.txt` does cover it. Re-run `--bootstrap-reports` after changing the manifest, generator, module registry, or sibling tools.
+`--report-summary` requires the four audit/snapshot artifacts. By default the optional `cola-modules.json` check is displayed but never fails the command; use `--summary-strict` (as in both CI chains) to gate on its digest too. Re-run `--bootstrap-reports` after changing the manifest, generator, module registry, or sibling tools.
 
 `--bootstrap-reports` honors `--output` (custom config path), `--python-path` (interpreter token), and `--portable-token` (external portable config token; rematerialized to `--repo-root` in memory), so the same prelude works for VM/container artifacts. Example:
 
@@ -88,10 +88,10 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 
 ### Linux VM fresh-checkout chain (custom config + python3)
 
-Single physical Bash line — local files only, no network:
+Single physical Bash line â€” local files only, no network:
 
 ```bash
-python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --bootstrap-reports /workspace/playwright-offline-e2e/artifacts --output /workspace/playwright-offline-e2e/cola-tools.gitconfig --python-path python3 --repo-root /workspace/playwright-offline-e2e --json && python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --report-summary --report-dir /workspace/playwright-offline-e2e/artifacts
+python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --bootstrap-reports /workspace/playwright-offline-e2e/artifacts --output /workspace/playwright-offline-e2e/cola-tools.gitconfig --python-path python3 --repo-root /workspace/playwright-offline-e2e --json && python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --report-summary --report-dir /workspace/playwright-offline-e2e/artifacts --summary-strict
 ```
 
 `--repo-root` must match the actual checkout on the VM so the generated `cmd` paths resolve. For an externally generated portable config, also pass `--portable-token <TOKEN>`; the token is rematerialized to `--repo-root` in memory for round-trip verification (the config file itself is unchanged).
@@ -107,21 +107,21 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 ``` Add `--json-out <path>` to also persist the combined summary as JSON (with `--checksum-manifest` if desired):
 
 ```powershell
-py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json"
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json" --summary-strict
 ```
 
 Add `--checksum-manifest` to the final summary step to pin all JSON reports present in `--report-dir` at that moment, including `cola-summary.json` itself:
 
 ```powershell
-py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json" --checksum-manifest
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json" --summary-strict --checksum-manifest
 ```
 
-Caveat: `SHA256SUMS.txt` reflects the `*.json` files present when that step runs. Reports written **after** it are not covered — re-run the checksum step (or the whole chain) after adding reports. Tampering with any pinned report, including the summary, produces a digest mismatch.
+Caveat: `SHA256SUMS.txt` reflects the `*.json` files present when that step runs. Reports written **after** it are not covered â€” re-run the checksum step (or the whole chain) after adding reports. Tampering with any pinned report, including the summary, produces a digest mismatch.
 
-Full local-only CI chain — clean stale reports, emit all four artifacts, then summarize (one physical PowerShell line, no network):
+Full local-only CI chain â€” clean stale reports, emit all four artifacts, then summarize (one physical PowerShell line, no network):
 
 ```powershell
-py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --emit-manifest "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-manifest-snapshot.json" --checksum-manifest --clean-audit-dir; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --strict --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-verify.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --check-prompts --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-prompts.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --diff-manifest --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-drift.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json"
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --emit-manifest "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-manifest-snapshot.json" --checksum-manifest --clean-audit-dir; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --strict --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-verify.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --check-prompts --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-prompts.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --diff-manifest --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-drift.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json" --summary-strict
 ```
 
 ### Audit prompt/token consistency (`--check-prompts`)
@@ -132,7 +132,7 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 
 Returns JSON with `total_violations` and per-action details; exit code is `1` if any action with `argprompt`/`revprompt` lacks its `"$ARGS"`/`"$REVISION"` token, or if a prompt-free action references one. `cola_bridge` actions are exempt from the token-presence rule because the bridge reads those env vars directly.
 
-Compliant `cola_bridge` action — prompt without an `"$ARGS"` token (the bridge reads `os.environ["ARGS"]`):
+Compliant `cola_bridge` action â€” prompt without an `"$ARGS"` token (the bridge reads `os.environ["ARGS"]`):
 
 ```json
 [
@@ -169,7 +169,7 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 
 ### CI Audit Integration (local-only, no network)
 
-Single PowerShell line — each audit must exit 0 or the chain stops and the shell exits 1:
+Single PowerShell line â€” each audit must exit 0 or the chain stops and the shell exits 1:
 
 ```powershell
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --strict --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-verify.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --check-prompts --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-prompts.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --diff-manifest --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-drift.json"; if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -181,7 +181,7 @@ Equivalent Bash (single physical line, offline Linux container):
 python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --verify-only --strict --json-out /workspace/playwright-offline-e2e/artifacts/cola-verify.json && python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --check-prompts --json-out /workspace/playwright-offline-e2e/artifacts/cola-prompts.json && python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --diff-manifest --json-out /workspace/playwright-offline-e2e/artifacts/cola-drift.json
 ```
 
-All three artifacts share a common `tools` count (48) and `ok` boolean; verify adds `status`/`keys`, prompts adds `violations`/`counts`, drift adds `configured`/`parser`/`total_drift`. No network calls are made — only local `git config --file --list` and parser introspection.
+All three artifacts share a common `tools` count (48) and `ok` boolean; verify adds `status`/`keys`, prompts adds `violations`/`counts`, drift adds `configured`/`parser`/`total_drift`. No network calls are made â€” only local `git config --file --list` and parser introspection.
 
 Add `--checksum-manifest` to any `--json-out` run to write `<dir>/SHA256SUMS.txt` with `sha256  filename` lines for every JSON report in that directory (verifiable with `Get-FileHash` / `sha256sum -c`):
 
@@ -257,12 +257,12 @@ All 48 shortcuts live in the `Ctrl+Shift+Alt+<key>` namespace (`A-Z`, `0-9`, `F1
 | --- | --- | --- | --- |
 | `name` | string | yes | `Debug/AST/Repo AST Summary`; `/` nests Git Cola menus |
 | `module` | string | yes | `debugkit` or `cola_bridge` (maps to `tools/<module>.py`); unknown modules fail with a clear error listing valid modules, and the script must exist under `tools/` |
-| `function` / `subcommand` | string | yes | `ast-summary`, `status`; either key works, both normalize to one canonical name — conflicting values fail generation and are also reported by `--diff-manifest` as `alias_mismatches` |
-| `needsfile` | bool | no | `true` → only enabled when a file is selected (also sets `FILENAME`) |
-| `background` | bool | no | `true` → async (`core.fork`), implies `noconsole`/`norescan` |
-| `confirm` | bool | no | `true` → ask before running (ignored when a prompt is set) |
-| `argprompt` | string | no | Label → `ARGS`; debugkit actions must include `"$ARGS"` in `extra_args` |
-| `revprompt` | string | no | Label → `REVISION`; debugkit actions must include `"$REVISION"` in `extra_args` |
+| `function` / `subcommand` | string | yes | `ast-summary`, `status`; either key works, both normalize to one canonical name â€” conflicting values fail generation and are also reported by `--diff-manifest` as `alias_mismatches` |
+| `needsfile` | bool | no | `true` â†’ only enabled when a file is selected (also sets `FILENAME`) |
+| `background` | bool | no | `true` â†’ async (`core.fork`), implies `noconsole`/`norescan` |
+| `confirm` | bool | no | `true` â†’ ask before running (ignored when a prompt is set) |
+| `argprompt` | string | no | Label â†’ `ARGS`; debugkit actions must include `"$ARGS"` in `extra_args` |
+| `revprompt` | string | no | Label â†’ `REVISION`; debugkit actions must include `"$REVISION"` in `extra_args` |
 | `shortcut` | string | no | `Ctrl+Shift+Alt+A`; unique, no built-in collisions |
 | `title` | string | no | Dialog/menu label |
 | `noconsole` | bool | no | Run without an output console |
@@ -304,7 +304,7 @@ Minimal example:
 
 Git Cola's `cola/cmds.py` `RunConfigAction.do` **unsets stale `ARGS`/`DIRNAME`/`FILENAME`/`REVISION` first**, then (with `needsfile`) sets `DIRNAME`, and finally launches the tool as `['sh', '-c', cmd]`. Two consequences:
 
-1. **Git Cola itself requires a POSIX shell** — our generated `cmd` values are shell-free Python one-liners, but the launcher wraps them in `sh -c`. On Windows this is Git-for-Windows `sh`; on the offline Linux VM/container a POSIX `sh` must be available. `$FILENAME`, `$ARGS`, and `$REVISION` tokens in a `cmd` are expanded by **that shell**, so they must be quoted (`"$FILENAME"`) — as the generator does.
+1. **Git Cola itself requires a POSIX shell** â€” our generated `cmd` values are shell-free Python one-liners, but the launcher wraps them in `sh -c`. On Windows this is Git-for-Windows `sh`; on the offline Linux VM/container a POSIX `sh` must be available. `$FILENAME`, `$ARGS`, and `$REVISION` tokens in a `cmd` are expanded by **that shell**, so they must be quoted (`"$FILENAME"`) â€” as the generator does.
 2. **`background = true` maps to `core.fork`**, not a plain async call; Git Cola's console behavior follows that.
 
 > **Recommendation (sibling-owned file, not changed here):** `tools/cola_bridge.py::env()` currently captures `GIT_GUITOOL`, `FILENAME`, `CUR_BRANCH`, `ARGS`, `REVISION` but not `DIRNAME`. Adding `"DIRNAME": os.environ.get("DIRNAME", "")` there would make `cola-bridge` env dumps complete and let directory-scoped actions resolve the selected file's folder reliably. Track this with the `cola_bridge.py` owner.
@@ -341,3 +341,4 @@ Git Cola's `cola/cmds.py` `RunConfigAction.do` **unsets stale `ARGS`/`DIRNAME`/`
 | `Debug/*` menu item is greyed out | Tool has `needsfile = true` | Select a modified/staged/tracked file in Git Cola's status or file pane |
 | `git config --file ... --list` fails after manual edit | Unescaped `"` or bare `#` in `.gitconfig` | Never hand-edit `cola-tools.gitconfig`; rerun `gen_cola_config.py` |
 | `debugkit.py` subcommand returns `No such file` | `tools/debugkit.py` is not present or still syncing | Verify `tools/debugkit.py` exists in the repo root |
+

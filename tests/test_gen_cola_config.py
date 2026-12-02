@@ -615,6 +615,38 @@ def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
     assert summary.stdout.count("PASS") == 5
 
 
+def test_docs_ci_chains_use_summary_strict() -> None:
+    doc = (ROOT / "docs" / "GIT-COLA-AUTO.md").read_text(encoding="utf-8")
+    lines = doc.splitlines()
+    ps_chain = next(
+        line for line in lines
+        if line.startswith("py -3 ") and "if ($LASTEXITCODE" in line and "--report-summary" in line
+    )
+    assert "--summary-strict" in ps_chain
+    bash_chain = next(
+        line for line in lines
+        if line.startswith("python3 /workspace/") and "--bootstrap-reports" in line
+    )
+    assert "--summary-strict" in bash_chain
+
+
+def test_live_chain_summary_strict_on_fresh_bootstrap(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--summary-strict", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.returncode == 0
+    assert proc.stdout.count("PASS") == 5
+    assert "FAIL" not in proc.stdout
+
+
 def test_report_summary_modules_check_pass(tmp_path: Path) -> None:
     _prepare_reports(tmp_path)
     out = tmp_path / "cola-summary.json"
