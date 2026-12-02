@@ -1,0 +1,29 @@
+# Python bytecode & caches
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.coverage
+coverage.xml
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Offline staging & browser binaries (never commit binary downloads)
+wheels/
+chrome-linux64/
+
+# E2E runtime artifacts & build outputs
+artifacts/
+dist/
+mega-guide/dist/
+# Tracked baseline manifest/checksums in mega-guide/dist/ remain tracked intentionally
+!mega-guide/dist/manifest.json
+!mega-guide/dist/SHA256SUMS.txt
+
+# OS metadata
+.DS_Store
+Thumbs.db

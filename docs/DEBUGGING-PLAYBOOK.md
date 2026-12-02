@@ -6,6 +6,33 @@ This 12-phase runbook uses **only Python 3, local `git`, Chrome / Chrome for Tes
 
 ---
 
+## Quick Reference Card (20 Most-Used Commands)
+
+| # | Task | Single-Line Command |
+| --- | --- | --- |
+| 1 | Verify repo integrity | `git status --short && git fsck --full` |
+| 2 | Stage wheels (connected host only) | `python3 -m pip download --dest /opt/wheels -r requirements.txt` |
+| 3 | Bootstrap airgapped VM | `bash scripts/setup_offline.sh` |
+| 4 | Offline pip install (manual) | `PIP_NO_INDEX=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 python3 -m pip install --no-index --find-links=/opt/wheels -r requirements.txt` |
+| 5 | Verify pytest discovery | `python3 -m pytest --collect-only -q` |
+| 6 | Verify local Chrome binary | `/usr/bin/google-chrome --version` |
+| 7 | Run fast smoke tests | `python3 -m pytest -q --no-cov -k smoke --base-url=http://127.0.0.1:4173` |
+| 8 | Run full repo & route scan | `python3 -m pytest -q -m repo --no-cov --base-url=http://127.0.0.1:4173` |
+| 9 | Assert zero outbound requests | `python3 -m pytest -q --no-cov -k test_zero_external_requests --base-url=http://127.0.0.1:4173` |
+| 10 | Run changed-code impact tests | `E2E_BASE_REF=origin/main python3 -m pytest -q -m changes --no-cov --base-url=http://127.0.0.1:4173` |
+| 11 | Run full E2E audit pipeline | `E2E_BASE_REF=HEAD~1 python3 tools/e2e_audit.py --base HEAD~1 --base-url http://127.0.0.1:4173` |
+| 12 | Attach Playwright via CDP | `python3 -m pytest -q --no-cov --allow-cdp --cdp-url=http://127.0.0.1:9222 -k smoke` |
+| 13 | Check Python syntax across repo | `python3 -m compileall -q .` |
+| 14 | AST summary *(sibling `debugkit.py`)* | `python3 tools/debugkit.py ast-summary . --format json --json-out artifacts/ast-summary.json` |
+| 15 | Import cycle check *(sibling `debugkit.py`)* | `python3 tools/debugkit.py imports . --cycles-only` |
+| 16 | Complexity hotspots *(sibling `debugkit.py`)* | `python3 tools/debugkit.py complexity . --top 15` |
+| 17 | JUnit failure triage *(sibling `debugkit.py`)* | `python3 tools/debugkit.py error-triage artifacts/junit.xml` |
+| 18 | Inspect Playwright trace offline | `python3 -m playwright show-trace artifacts/trace-FAILURE.zip` |
+| 19 | Open HTML report in Chrome | `python3 tools/cola_bridge.py open-report` |
+| 20 | Build & verify portable bundle | `python3 mega-guide/tools/pipeline.py && sha256sum -c mega-guide/dist/SHA256SUMS.txt` |
+
+---
+
 ## Phase Overview
 
 | Phase | Goal | Primary Tooling | Key Artifact(s) |

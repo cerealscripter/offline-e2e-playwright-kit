@@ -25,6 +25,7 @@
 - [Environment Variables & CLI Reference](#environment-variables--cli-reference)
 - [Awesome Sources](#awesome-sources) *(71 curated, categorized, licensed references)*
 - [CI Status Note](#ci-status-note)
+- [FAQ](#faq)
 - [Contributing & License](#contributing--license)
 
 ---
@@ -76,6 +77,7 @@ python3 tools/e2e_audit.py --base HEAD~1 --base-url http://127.0.0.1:4173
 
 ```text
 playwright-offline-e2e/
+├── .gitignore                       # Ignores caches, venvs, artifacts/, wheels/, chrome-linux64/, new dist/ outputs
 ├── conftest.py                      # Offline Chrome args, resolver rules, health & allowlist fixtures
 ├── pyproject.toml                   # Pytest defaults, markers, coverage, self-contained HTML/JUnit
 ├── requirements.txt                 # Pinned Python dependencies for offline wheel staging
@@ -158,7 +160,7 @@ python3 tools/debugkit.py error-triage artifacts/junit.xml
 python3 tools/debugkit.py diff-impact --base HEAD~1
 ```
 
-> **Sibling deliverables status:** `tools/debugkit.py` (staged locally, pending merge to `origin/main`), `tests/test_debugkit.py` *(Coming soon)*, and `docs/SCOUT-FINDINGS.md` *(Coming soon)*.
+> **Sibling deliverables status:** `tools/debugkit.py`, `tests/test_debugkit.py`, `tools/gen_cola_config.py`, `cola-tools.gitconfig`, `docs/GIT-COLA-AUTO.md`, and `tests/test_gen_cola_config.py` are staged locally in sibling workstreams (pending merge to `origin/main`); `docs/SCOUT-FINDINGS.md` *(Coming soon)*.
 
 ---
 
@@ -168,7 +170,7 @@ Launch any offline Playwright, Puppeteer, CDP, or `pytest` audit directly from G
 
 - **Canonical Setup & Bridge Guide:** [docs/GIT-COLA-AUTOMATION.md](docs/GIT-COLA-AUTOMATION.md) — covers `guitool.*` keys, injected env vars (`GIT_GUITOOL`, `FILENAME`, `CUR_BRANCH`, `ARGS`, `REVISION`), gitconfig quoting traps, `tools/cola_bridge.py`, and Playwright vs Puppeteer over CDP.
 - **Included Config Pack:** [cola-e2e.gitconfig](cola-e2e.gitconfig) — 9 ready-to-include actions (`E2E/Run/Full Suite`, `E2E/Run/Smoke`, `E2E/Run/Selected File`, `E2E/Changed/Audit Branch`, `E2E/Chrome/Probe CDP`, `E2E/Chrome/Playwright via CDP`, `E2E/Report/Open in Chrome`, `E2E/Debug/Show Env`, `E2E/Debug/Git Trace`).
-- **Generated Config Docs (Sibling Workstream):** `docs/GIT-COLA-AUTO.md`, `cola-tools.gitconfig`, and `tools/gen_cola_config.py` (staged locally, pending merge; `tests/test_gen_cola_config.py` *Coming soon*) auto-generate and round-trip verify 46 `[guitool "Debug/..."]` actions across `Debug/AST/`, `Debug/Git/`, `Debug/E2E/`, `Debug/Trace/`, and `Debug/Impact/`.
+- **Generated Config Docs (Sibling Workstream):** `docs/GIT-COLA-AUTO.md`, `cola-tools.gitconfig`, `tools/gen_cola_config.py`, and `tests/test_gen_cola_config.py` (staged locally, pending merge to `origin/main`) auto-generate and round-trip verify 46 `[guitool "Debug/..."]` actions across `Debug/AST/`, `Debug/Git/`, `Debug/E2E/`, `Debug/Trace/`, and `Debug/Impact/`.
 
 Copy-paste install/regenerate (PowerShell, single physical line each):
 
@@ -228,6 +230,46 @@ See **[docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md)** — a curated, catego
 - **Workflow file:** [.github/workflows/offline-e2e.yml](.github/workflows/offline-e2e.yml)
 - **Status:** Static offline CI template triggered on `push` to `main` or `workflow_dispatch`.
 - **Important:** The workflow expects the pre-built offline container image (`ghcr.io/cerealscripter/offline-e2e-playwright-kit:latest`, defined in [Dockerfile](Dockerfile)) containing pre-staged `/opt/wheels` and `chrome-linux64/`. All tests themselves remain 100% offline (`PIP_NO_INDEX=1`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, zero outbound network at test time). Build the image locally once on a connected staging host before enabling runners in an airgapped registry.
+
+---
+
+## FAQ
+
+1. **What is the offline guarantee, and how is zero outbound WAN enforced?**
+   `conftest.py` enforces three independent offline layers: Chrome resolver rules (`--host-resolver-rules=MAP * 0.0.0.0, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE ::1`) plus telemetry-disabling flags, the autouse `offline_guard` fixture aborting any request outside `--allow-hosts`, and optional `--offline-mode` context emulation (`service_workers="block"` prevents stale SW caches from hiding server regressions).
+
+2. **Should I use Chrome for Testing or system Chrome, and how do I pin the binary?**
+   Both work. Inside the VM, `pyproject.toml` defaults to `--browser=chrome --browser-channel=chrome` (system `/usr/bin/google-chrome`). For pinned, auto-update-free CI or portable images, supply Chrome for Testing and set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/opt/chrome-for-testing/chrome-linux64/chrome` or pass `--chrome-path=/path/to/chrome`.
+
+3. **Why does the runtime avoid `curl`, `wget`, `jq`, `awk`, `sed`, `grep`, and `sh`?**
+   Minimal airgapped Linux VMs and slim containers often lack GNU userland extras or consistent shell flags. Keeping every runtime tool (`tools/e2e_audit.py`, `tools/cola_bridge.py`, `mega-guide/tools/*.py`) in pure Python 3 stdlib + `git` + Chrome guarantees identical behavior across hosts and containers.
+
+4. **How do I stage Python dependencies on a connected machine and install them offline?**
+   On a connected host run `python3 -m pip download --dest /opt/wheels -r requirements.txt`, transfer `/opt/wheels` and the repo into the VM, and run `bash scripts/setup_offline.sh` (which sets `PIP_NO_INDEX=1` and `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` and installs via `--find-links=/opt/wheels`).
+
+5. **How do I install and verify the Git Cola `Actions > E2E` menu?**
+   Add the included gitconfig with `git config --global --add include.path "<repo>/cola-e2e.gitconfig"`, verify with `git config --global --get-regexp "^guitool\.E2E"`, and restart Git Cola. Full quoting rules and bridge subcommands are in [docs/GIT-COLA-AUTOMATION.md](docs/GIT-COLA-AUTOMATION.md).
+
+6. **How do I run a changed-code impact audit against a branch or commit?**
+   Run `E2E_BASE_REF=origin/main python3 tools/e2e_audit.py --base origin/main --base-url http://127.0.0.1:4173`. It runs `git diff --name-only`, maps changed files to likely routes via `_route_candidates()` in [tests/test_code_changes.py](tests/test_code_changes.py), executes `pytest`, and aggregates results into `artifacts/e2e-audit.json`.
+
+7. **How are `artifacts/` outputs structured?**
+   Every run writes machine-readable and human-readable outputs to `artifacts/`: `repo-structure.json`, `route-inventory.json`, `route-*.png`, `accessibility.txt`, `offline-behavior.json`, `changed-files.json`, `changed-routes.json`, `e2e-audit.json`, `junit.xml`, `report.html` (self-contained, zero CDN), `coverage.xml`, `pytest.log`, and failure `trace-*.zip` / videos.
+
+8. **Why is `mega-guide/dist/` committed to git even though `.gitignore` ignores `mega-guide/dist/` and `dist/`?**
+   The baseline portable bundle (`mega-guide/dist/MASTER.md`, `SETUP.xlsx`, `manifest.json`, `SHA256SUMS.txt`, `bundle.zip`, and `tests/`) is committed intentionally so airgapped teams can verify checksums and copy a ready-to-use package immediately without building first. `.gitignore` ignores any *new* untracked build/runtime artifacts (while keeping `!mega-guide/dist/manifest.json` and `!mega-guide/dist/SHA256SUMS.txt` explicitly unignored); already-tracked baseline files remain tracked until rebuilt via `python3 mega-guide/tools/pipeline.py`.
+
+9. **How do I migrate the guide, config workbook, and snippet tests to another environment?**
+   Run `python3 mega-guide/tools/build_xlsx.py` (if env vars changed) followed by `python3 mega-guide/tools/pipeline.py`, verify `sha256sum -c SHA256SUMS.txt` inside `mega-guide/dist/`, and transfer `bundle.zip` alongside `/opt/wheels` (or build the offline [Dockerfile](Dockerfile)).
+
+10. **What if CI runners or Windows hosts hit rate limits, offline blocks, or `"Python was not found"`?**
+    Test suites make zero outbound network or external provider API calls, so provider rate limits never affect test execution. `.github/workflows/offline-e2e.yml` is a static template requiring a pre-staged image (`ghcr.io/cerealscripter/offline-e2e-playwright-kit:latest`). On Windows hosts where the Microsoft Store `python.exe` App Execution Alias intercepts `python`, invoke `py -3` directly or disable the alias in Windows App execution aliases.
+
+11. **Which browsers and environments are strictly forbidden?**
+    This kit automates **Chrome / Chrome for Testing only**. It never touches, inspects, or automates standard Firefox, Microsoft Edge, or Internet Explorer, and never targets WSL (`wsl.exe`), DA-Ubuntu-26.04, Ubuntu-24.04, or external DataAnnotation resources.
+
+12. **How can I reuse one running Chrome instance across many fast test runs?**
+    Launch Chrome once with `--remote-debugging-port=9222` and offline flags, then pass `--allow-cdp --cdp-url=http://127.0.0.1:9222` to `pytest` (or click `Actions > E2E > Chrome > Playwright via CDP` in Git Cola).
 
 ---
 
