@@ -615,6 +615,48 @@ def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
     assert summary.stdout.count("PASS") == 5
 
 
+def test_full_chain_strict_fails_on_tampered_modules_digest(tmp_path: Path) -> None:
+    gen = [sys.executable, str(TOOLS_DIR / "gen_cola_config.py")]
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [*gen, "--emit-manifest", str(report_dir / "cola-manifest-snapshot.json")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    subprocess.run(
+        [*gen, "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    modules_file = report_dir / "cola-modules.json"
+    modules_file.write_text(modules_file.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    proc = subprocess.run(
+        [*gen, "--report-summary", "--summary-strict", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "modules  FAIL" in proc.stdout
+
+
+def test_full_chain_emits_manifest_snapshot(tmp_path: Path) -> None:
+    gen = [sys.executable, str(TOOLS_DIR / "gen_cola_config.py")]
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [*gen, "--emit-manifest", str(report_dir / "cola-manifest-snapshot.json")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    subprocess.run(
+        [*gen, "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    snapshot = report_dir / "cola-manifest-snapshot.json"
+    assert snapshot.is_file()
+    assert len(json.loads(snapshot.read_text(encoding="utf-8"))) == 48
+    proc = subprocess.run(
+        [*gen, "--report-summary", "--summary-strict", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.stdout.count("PASS") == 5
+
+
 def test_docs_ci_chains_use_summary_strict() -> None:
     doc = (ROOT / "docs" / "GIT-COLA-AUTO.md").read_text(encoding="utf-8")
     lines = doc.splitlines()

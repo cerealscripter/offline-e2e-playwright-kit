@@ -60,7 +60,7 @@ Prints each module name, resolved script path, and whether that script exists on
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --emit-manifest "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-manifest-snapshot.json"
 ```
 
-Sorted by tool name with keys `name`, `subcommand`, `module`, `shortcut`, `flags` (booleans `needsfile`/`background`/`confirm`/`noconsole`/`norescan`/`revunmerged`). Two runs are byte-identical, suitable for CI diffing.
+Sorted by tool name with keys `name`, `subcommand`, `module`, `shortcut`, `flags` (booleans `needsfile`/`background`/`confirm`/`noconsole`/`norescan`/`revunmerged`). Two runs are byte-identical, suitable for CI diffing. In the CI chains this snapshot is informational — `--bootstrap-reports` also writes the canonical snapshot used by `--report-summary`.
 
 Chain snapshot emission, stale-file cleanup, and checksum generation in one audit dir (single PowerShell line, local-only):
 
@@ -91,7 +91,7 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 Single physical Bash line â€” local files only, no network:
 
 ```bash
-python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --bootstrap-reports /workspace/playwright-offline-e2e/artifacts --output /workspace/playwright-offline-e2e/cola-tools.gitconfig --python-path python3 --repo-root /workspace/playwright-offline-e2e --json && python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --report-summary --report-dir /workspace/playwright-offline-e2e/artifacts --summary-strict
+python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --emit-manifest /workspace/playwright-offline-e2e/artifacts/cola-manifest-snapshot.json --json && python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --bootstrap-reports /workspace/playwright-offline-e2e/artifacts --output /workspace/playwright-offline-e2e/cola-tools.gitconfig --python-path python3 --repo-root /workspace/playwright-offline-e2e --json && python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --report-summary --report-dir /workspace/playwright-offline-e2e/artifacts --summary-strict
 ```
 
 `--repo-root` must match the actual checkout on the VM so the generated `cmd` paths resolve. For an externally generated portable config, also pass `--portable-token <TOKEN>`; the token is rematerialized to `--repo-root` in memory for round-trip verification (the config file itself is unchanged).
@@ -172,7 +172,7 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 Single PowerShell line â€” each audit must exit 0 or the chain stops and the shell exits 1:
 
 ```powershell
-py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --strict --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-verify.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --check-prompts --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-prompts.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --diff-manifest --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-drift.json"; if ($LASTEXITCODE -ne 0) { exit 1 }
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --emit-manifest "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-manifest-snapshot.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --strict --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-verify.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --check-prompts --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-prompts.json"; if ($LASTEXITCODE -ne 0) { exit 1 }; py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --diff-manifest --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-drift.json"; if ($LASTEXITCODE -ne 0) { exit 1 }
 ```
 
 Equivalent Bash (single physical line, offline Linux container):
