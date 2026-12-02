@@ -664,6 +664,42 @@ def test_verify_all_default_hard_gate_still_fails_on_missing(tmp_path: Path) -> 
     assert "emitted  FAIL" in proc.stdout
 
 
+def test_verify_all_json_out_artifact_validity(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    gate = tmp_path / "gate.json"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--verify-all", "--report-dir", str(report_dir),
+         "--json-out", str(gate), "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    payload = json.loads(gate.read_text(encoding="utf-8"))
+    assert payload == json.loads(proc.stdout)
+    assert payload["rc"] == 0
+    assert payload["ok"] is True
+    assert payload["mode"] == "require-all"
+    assert set(payload["checks"]) == {"verify", "prompts", "drift", "manifest", "modules", "emitted"}
+    assert "cola-emitted-snapshot.json" in payload["artifacts"]
+    assert "SHA256SUMS.txt" in payload["artifacts"]
+
+
+def test_verify_all_json_out_with_require_all_rc_zero(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    gate = report_dir / "cola-gate.json"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--verify-all", "--require-all", "--report-dir", str(report_dir),
+         "--json-out", str(gate)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.returncode == 0
+    payload = json.loads(gate.read_text(encoding="utf-8"))
+    assert payload["mode"] == "require-all"
+    assert payload["rc"] == 0
+    assert payload["relaxed"] is False
+    assert all(check["ok"] for check in payload["checks"].values())
+
+
 def test_verify_all_dry_run_plans_without_writes(tmp_path: Path) -> None:
     report_dir = tmp_path / "artifacts"
     proc = subprocess.run(

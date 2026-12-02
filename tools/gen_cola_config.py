@@ -1638,9 +1638,17 @@ def main(argv: list[str] | None = None) -> int:
             "verify_all": True,
             "relaxed": relaxed,
             "report_dir": str(all_dir),
+            "mode": "flexible" if relaxed else "require-all",
+            "artifacts": artifacts,
+            "checks": summary["checks"],
             "bootstrap": boot,
             "summary": summary,
         }
+        combined["rc"] = 0 if combined["ok"] else 1
+        if args.json_out:
+            write_json_artifact(args.json_out, combined)
+            if args.checksum_manifest:
+                write_checksum_manifest(args.json_out.parent)
         if args.json:
             print(json.dumps(combined, indent=2))
         else:
