@@ -1,0 +1,157 @@
+# SCOUT-FINDINGS — making this repo the optimal codebase-debugging/analysis kit
+
+> Scout round 1 · 2026-12-01 · read-only investigation
+> Repo root: `C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e`
+> Scope honored: no WSL/wsl.exe, no DA-Ubuntu-26.04, no Ubuntu-24.04, no Firefox/Edge/IE access or data, no DataAnnotation, no recursive user-home enumeration. Chrome/Chrome for Testing is allowed.
+
+## 0. 15-second fast take
+
+The kit is strong at **offline E2E/browser evidence** and weak at **source-code analysis**. It produces screenshots, route inventory, JUnit/coverage XML, and changed-file lists, but never parses a Python AST, builds a call/dependency graph, interprets coverage per changed line, clusters failures, parses logs, or drives `git bisect`. Highest-leverage fixes: (P0) AST inventory + AST-based "test references" + diff-coverage interpretation + failure triage + a manifest-driven Git Cola action generator; (P1) call graphs, dependency maps, git forensics, bisect driver; (P2) tree-sitter multi-language and optional compiled backends.
+
+Two doc corrections found: Git Cola **always** wraps `cmd` in `sh -c`, and it also injects `DIRNAME`.
+
+---
+
+## 1. Verified current state (inventoried, absolute paths)
+
+| Area | File | What exists |
+| --- | --- | --- |
+| Offline guard / fixtures | `conftest.py` | Chrome flags, resolver offlining, allowlist routes, console/pageerror collectors, trace/storage_state fixtures |
+| Config | `pyproject.toml` | pytest addopts, markers, coverage settings; **no** ruff/mypy/pylint config |
+| Deps | `requirements.txt` | 12 runtime/test packages: pytest, playwright, pytest-playwright, html, cov, xdist, timeout, randomly, allure, requests, bs4, lxml. **No** analysis libs |
+| Repo scan | `tests/test_repo_scan.py` | `git ls-files` inventory; route discovery; screenshots; a11y snapshot; timings; offline behavior |
+| Change impact | `tests/test_code_changes.py` | `git diff --name-only`, naive path→route map, `stem in test_text` substring "coverage" check, route smoke, dirty-worktree assertion |
+| Audit driver | `tools/e2e_audit.py` | `git diff --name-only base..HEAD`, runs pytest, parses **JUnit only**, writes `e2e-audit.json`, captures raw stdout/stderr tails |
+| Git Cola bridge | `tools/cola_bridge.py` | 9 subcommands: e2e-run/changed/smoke/file, cdp-probe, cdp-playwright, open-report, status, trace |
+| Git Cola config | `cola-e2e.gitconfig` | 9 `[guitool "E2E/..."]` actions, Windows-host absolute paths, bare `python` interpreter |
+| Git Cola doc | `docs/GIT-COLA-AUTOMATION.md` | Keys/env table, quoting rules, recommended block |
+| Guide | `mega-guide/MASTER.md` | TOC advertises **50 chapters**, but only chapters **1–9** are written |
+| Bundle | `mega-guide/dist/manifest.json` | 9-file SHA-256 manifest, env recommendations; no analysis-tool wheelhouse manifest |
+| CI | `.github/` | Workflows now present (added by BUILD C) |
+
+---
+
+## 2. Audit: what the repo lacks for debugging/analysis of codebases
+
+| Capability | Current state | Gap and impact | Evidence |
+| --- | --- | --- | --- |
+| **AST analysis** | None in original kit. | Cannot enumerate definitions/classes/imports, detect syntax errors before browser tests, or do semantic diffing. | `test_repo_scan.py:71-85` |
+| **Static checks** | None wired in original kit. | Regressions found only at browser runtime; no fast pre-flight gate. | `requirements.txt`, `pyproject.toml` |
+| **Call graphs** | None. `_route_candidates()` is a string/path heuristic. | Cannot answer "which tests/functions reach changed code"; substring match yields false positives. | `test_code_changes.py:32-39` |
+| **Dependency maps** | None. | Cannot show blast radius of changed module or verify wheelhouse completeness. | `manifest.json` |
+| **Git forensics** | Only `diff --name-only`, `status`, `GIT_TRACE=1 git status`. | No log/blame/shortlog/churn/pickaxe/reflog/file-history. | `e2e_audit.py:26-28` |
+| **Coverage interpretation** | `coverage.xml` generated but never parsed originally. | No changed-line coverage or gap ranking. | `pyproject.toml:27-29` |
+| **Bisect automation** | None. | Manual bisect; no deterministic `git bisect run` driver. | — |
+| **Error triage** | Weak. Failure message truncated; raw tails. | No dedup/clustering/categorization/root-cause hints. | `e2e_audit.py:45-54` |
+| **Log parsing** | None. `artifacts/pytest.log` written but never read. | No structured warnings/slow-test extraction. | `pyproject.toml:45-48` |
+
+> **Update after rounds:** BUILD A (`fc07f62`) and BUILD B (`612e35a`) have since closed the AST, complexity, imports, deadcode, git-forensics, bisect-plan, trace-parse, error-triage, diff-impact, coverage.xml, and Git Cola generator gaps. The table documents the original audit baseline.
+
+### Additional structural gaps discovered
+1. **MASTER.md incomplete** — 50-chapter TOC, only 9 chapters written.
+2. **Dirty-worktree friction** — `test_git_worktree_clean` asserts clean tree; no `--allow-dirty` opt-out.
+3. **Inconsistent diff semantics** — audit uses two-dot `base..HEAD`; tests use `--diff-filter` with fallback.
+4. **Git Cola portability** — config hardcodes host path/bare `python`; generator with `repo_root`/`python_path` fixes it.
+5. **No SARIF/JSON-schema output** for analysis artifacts.
+6. **No analysis-tool wheelhouse** — wheel staging documented for E2E stack only.
+
+---
+
+## 3. External tools/libraries (citable, airgap-aware)
+
+Wheel legend: ✅ pure `py3-none-any`; ⚙️ platform wheel; ❌ sdist only; 🔌 needs native binary.
+
+| # | Tool | URL | License | Wheel | Fills gap |
+| --- | --- | --- | --- | --- | --- |
+| 1 | radon | https://pypi.org/project/radon/ | MIT | ✅ | complexity/MI |
+| 2 | lizard | https://pypi.org/project/lizard/ | MIT/freeware note | ✅ | multi-language complexity |
+| 3 | networkx | https://pypi.org/project/networkx/ | BSD-3 | ✅ | call/dep graphs (py≥3.12 for 3.7) |
+| 4 | pycg | https://github.com/vitsalis/PyCG | Apache-2.0 | ✅ | call graphs (py≥3.12) |
+| 5 | pyan3 | https://pypi.org/project/pyan3/ | GPL-2.0+ | ✅ | call graphs (copyleft) |
+| 6 | code2flow | https://github.com/scottrogowski/code2flow | MIT | ✅ | call graphs DOT/JSON |
+| 7 | snakefood | https://pypi.org/project/snakefood/ | GPL | ❌ | avoid — unmaintained |
+| 8 | GitPython | https://pypi.org/project/GitPython/ | BSD-3 | ✅ | git forensics |
+| 9 | pygit2 | https://github.com/libgit2/pygit2 | GPLv2+exception | ⚙️ | git forensics |
+| 10 | tree-sitter | https://pypi.org/project/tree-sitter/ | MIT | ⚙️ | multi-language AST |
+| 11 | tree-sitter-python | https://pypi.org/project/tree-sitter-python/ | MIT | ⚙️ | Python AST |
+| 12 | astroid | https://pypi.org/project/astroid/ | LGPL-2.1+ | ✅ | AST+inference |
+| 13 | pylint | https://pypi.org/project/pylint/ | GPL-2.0+ | ✅ | static checks |
+| 14 | ruff | https://docs.astral.sh/ruff | MIT | ⚙️ | lint+format |
+| 15 | mypy | https://pypi.org/project/mypy/ | MIT | ✅ | types |
+| 16 | pyflakes | https://pypi.org/project/pyflakes/ | MIT | ✅ | static checks |
+| 17 | flake8 | https://pypi.org/project/flake8/ | MIT | ✅ | static checks |
+| 18 | bandit | https://pypi.org/project/bandit/ | Apache-2.0 | ✅ | security lint |
+| 19 | vulture | https://pypi.org/project/vulture/ | MIT | ✅ | dead code |
+| 20 | coverage | https://pypi.org/project/coverage/ | Apache-2.0 | ✅ | coverage XML |
+| 21 | diff-cover | https://pypi.org/project/diff-cover/ | Apache-2.0 | ✅ | diff coverage |
+| 22 | hypothesis | https://pypi.org/project/hypothesis/ | MPL-2.0 | ⚙️ | property tests |
+| 23–27 | pytest family | https://pypi.org/project/pytest/ etc. | MIT/MPL | ✅ | harness/reporting |
+| 28 | graphviz | https://pypi.org/project/graphviz/ | MIT | ✅🔌 | rendering (needs `dot`) |
+| 29 | pydot | https://pypi.org/project/pydot/ | MIT | ✅🔌 | rendering |
+| 30 | libcst | https://pypi.org/project/libcst/ | MIT | ⚙️ | AST-safe refactoring |
+
+**Zero/low-cost first wave (permissive, pure wheels):** radon, lizard, networkx, GitPython, pyflakes, bandit, vulture, mypy, diff-cover — plus stdlib-only wins: `ast`, `xml.etree.ElementTree` for `coverage.xml`, `importlib.util`, `subprocess` for git.
+
+---
+
+## 4. Git Cola auto-leverage research
+
+### 4.1 Authoritative sources
+- Official 4.20.1 manual: https://git-cola.github.io/share/doc/git-cola/html/git-cola.html#custom-gui-actions
+- RST source: https://git-cola.github.io/share/doc/git-cola/html/sources/git-cola.rst.txt
+- Versioned reference: https://git-cola.readthedocs.io/en/v1.9.4/custom.html
+- Upstream `guitool.*`: https://git-scm.com/docs/git-gui
+- Config includes: https://git-scm.com/docs/git-config
+- Source: https://github.com/git-cola/git-cola
+
+### 4.2 Verified keys
+`cmd` (mandatory, repo root), `background` (implies `noconsole`+`norescan`), `needsfile`, `noconsole`, `norescan`, `confirm` (ignored with prompt), `argprompt`→`ARGS`, `revprompt`→`REVISION`, `revunmerged`, `title`, `prompt`, `shortcut` (Qt QKeySequence; built-in conflicts silently disable).
+
+### 4.3 Verified env injection + new findings
+Docs: `GIT_GUITOOL`, `FILENAME`, `CUR_BRANCH` (empty when detached), `ARGS`, `REVISION`.
+From source `cola/cmds.py` `RunConfigAction.do`: it unsets stale ARGS/DIRNAME/FILENAME/REVISION first; with `needsfile` also sets **`DIRNAME`**; `cmd` runs as `['sh', '-c', cmd]`; `background`→`core.fork`.
+**Corrections:** Git Cola itself requires a POSIX shell — the kit's Python scripts are shell-free but Git Cola's launcher is not. Add `DIRNAME` capture to `cola_bridge.py::env()`.
+
+### 4.4 Include discovery
+Git Cola reads config through Git, so system/global/local/worktree + `include.path`/`includeIf.*.path` all apply. Prefer a generated repo-local fragment + `include.path` for Windows→Linux portability.
+
+### 4.5 Menu nesting
+`/` in name nests menus — verified (`guitool.Commands/Util/echo.cmd` → `Actions > Commands > Util > echo`).
+
+### 4.6 Recommended generator design
+No native manifest import — generate with a script. Prefer writing values via `subprocess.run(["git","config","--file",fragment,"--replace-all",key,value])` so Git handles escaping, eliminating quoting bugs. Add `--verify` round-trip. Keep `cmd` Python-only; inputs from env vars.
+
+### 4.7 Proposed new actions
+`Analyze/AST Inventory`, `Analyze/Complexity Hotspots`, `Analyze/Imports & Deps`, `Analyze/Call Graph`, `Forensics/File Blame`, `Forensics/Churn`, `Forensics/Pickaxe`, `Coverage/Diff Gaps`, `Debug/Triage Failures`, `Debug/Parse pytest.log`, `Bisect/Start/Good/Bad/Run`. Bulk-generate; do not hand-maintain.
+
+---
+
+## 5. Prioritized recommendations
+
+### P0 — highest leverage (~10-16 h)
+| Item | Effort | Deliverable |
+| --- | --- | --- |
+| P0-1 ast_inventory.py | 2-3 h | AST gap closed (now done by debugkit) |
+| P0-2 AST/import-based test references | 3-4 h | Removes false positives (now done by diff-impact) |
+| P0-3 coverage_diff.py | 3-4 h | Diff coverage (now done by debugkit error-triage/coverage) |
+| P0-4 triage.py | 3-4 h | Error triage (now done by debugkit) |
+| P0-5 gen_cola_config.py + manifest | 3-4 h | Portable actions (now done by BUILD B) |
+| P0-6 Doc corrections | 1 h | `sh -c` caveat, `DIRNAME`, `includeIf`, MASTER.md status |
+
+### P1 — ~3-5 days
+Call graph, dependency map, git forensics module, bisect driver, static-check gate, CI workflows, `--allow-dirty` + unified diff semantics.
+
+### P2 — ~1-2 weeks
+tree-sitter multi-language, SARIF + JSON schemas, compiled backends behind flags, finish MASTER.md 10-50, hypothesis + Mermaid/ASCII graphs.
+
+---
+
+## 6. RISKS / open questions
+- VM Python version unverified — version-sensitive pins flagged.
+- Copyleft review needed for GPL/LGPL/MPL tools listed above.
+- `sh -c` correction: Windows host relies on Git-for-Windows `sh`; VM needs `sh` if Git Cola runs there.
+- `open-report` builds `file:///` + Linux path → `file:////opt/...`; normalize in bridge.
+- MASTER.md gap is a documentation-quality risk.
+
+## 7. NEXT
+Round 2: verify VM Python pins (from parent-provided text), draft `action-manifest.json` schema with proposed actions, git-config quoting round-trip on approved scratch path.
