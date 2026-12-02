@@ -187,3 +187,26 @@ Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/dat
 **Notes:** Round-5 P1 (`test_error_triage_flaky_hints`) fixed and committed in `dd9f5f3`; no new defects. Residual P2: pytest unavailable on host; UTF-8 BOM in `tests/test_gen_cola_config.py` (compile-safe); one in-flight `tools/gen_cola_config.py` edit (compiles).
 
 **NEXT:** round 7 — re-run battery at then-current HEAD; confirm in-flight edit landed; re-check 57/57, 48/165, 33/27 tests, 4 audits, manifest, git sync. Stop only on explicit human STOP.
+
+---
+
+# ROUND 7 SNAPSHOT — 2026-12-01 (HEAD e1faaaa, 3 in-flight files)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report.
+
+| Check | Result | Exact command + output excerpt |
+|-------|--------|--------------------------------|
+| 7-1 DIRNAME | PASS | `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` `RC=0` |
+| 7-2 gitconfigs + 57/57 | PASS | `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shorts=0 dupnames=0 dupshorts=0 bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shorts=48 dupnames=0 dupshorts=0 bad=0 inline=0`; `TOTAL_CMDS=57 PYTHON_ONLY=57 SHELL_HITS=0` |
+| 7-3 48/165 keys + 4 audits | PASS | verify `48 tools, 165 keys` RC=0; prompts `0 violations (5 argprompt, 2 revprompt)` RC=0; drift `0 entries` RC=0; checksum `48 tools, 165 keys` RC=0 |
+| 7-4 report-summary audit | **FAIL (expected)** | `py -3 tools/gen_cola_config.py --report-summary` -> `verify FAIL missing or invalid`, `prompts FAIL missing or invalid`, `drift FAIL missing or invalid`, `manifest FAIL ? tools, digest missing/stale`, `RC=1`. Cause: `artifacts/` dir exists but is empty (`COUNT=0`) and is gitignored (`.gitignore:20 artifacts/`). This verifier did not generate the prerequisite `--json-out` audit artifacts (read-only rule). Not a code defect; a fresh-checkout gate limitation (P2) |
+| 7-5 py_compile (in-flight) | PASS | `PY_COMPILE_TOTAL=27 FAILS=0`; in-flight: ` M docs/GIT-COLA-AUTO.md`, ` M tools/debugkit.py`, ` M tools/gen_cola_config.py` — all `.py` edits compile |
+| 7-6 standalone tests | PASS | gen `ALL 37 TESTS PASSED RC=0` (33->37); debugkit `Summary: 30/30 passed, 0 failed RC=0` (27->30) |
+| 7-7 README stale counts | PASS | grep counts (expect 0): `46/46=>0`, `46-action=>0`, `112 citable=>0`, `31/31=>0`, `37/37=>0`, `96 test=>0` |
+| 7-8 XLSX / bundle / manifest | PASS | `SETUP.xlsx testzip=None sheets=8` (both); `BUNDLE testzip=None entries=13`; `MANIFEST entries=9 MISMATCHES=[]`; `SHA256SUMS_MATCH=True` |
+| 7-9 pytest collection | BLOCKED | `py -3 -m pytest --collect-only -q` -> `No module named pytest` (host env; no install) |
+| 7-10 git sync | PASS | `AHEAD_BEHIND= 0 0`, remote `cerealscripter/offline-e2e-playwright-kit`; no push by verifier |
+
+**Notes:** no code regressions; test suites grew 37/30. New P2 gate limitation: `--report-summary` fails on clean checkout because prerequisite JSON artifacts are gitignored/absent — coordinator should run audits with `--json-out` before treating it as a gate. Residual P2: pytest unavailable; BOM in `test_gen_cola_config.py`.
+
+**NEXT:** round 8 — re-run battery; verify in-flight edits landed; re-check 57/57, 48/165, 37/30 tests, 4 audits, report-summary preconditions, manifest, git sync. Stop only on explicit human STOP.
