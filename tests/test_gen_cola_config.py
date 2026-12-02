@@ -436,19 +436,16 @@ def test_python_path_absolute_venv(tmp_path: Path) -> None:
     )
 
 
-def test_summary_artifact_included_in_checksum_manifest(tmp_path: Path) -> None:
-    snapshot = tmp_path / "cola-manifest-snapshot.json"
+def _prepare_reports(directory: Path) -> None:
     subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
-         "--emit-manifest", str(snapshot), "--checksum-manifest"],
+         "--bootstrap-reports", str(directory)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
-    for name, payload in {
-        "cola-verify.json": {"ok": True, "status": "verified", "tools": 48, "keys": 165},
-        "cola-prompts.json": {"ok": True, "tools": 48, "total_violations": 0},
-        "cola-drift.json": {"ok": True, "tools": 48, "total_drift": 0},
-    }.items():
-        (tmp_path / name).write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_summary_artifact_included_in_checksum_manifest(tmp_path: Path) -> None:
+    _prepare_reports(tmp_path)
     summary = tmp_path / "cola-summary.json"
     subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
@@ -463,27 +460,14 @@ def test_summary_artifact_included_in_checksum_manifest(tmp_path: Path) -> None:
         "cola-verify.json",
         "cola-prompts.json",
         "cola-drift.json",
+        "cola-modules.json",
         "cola-summary.json",
     }
     assert digests["cola-summary.json"] == hashlib.sha256(summary.read_bytes()).hexdigest()
 
 
 def test_tampered_summary_detected_by_checksum(tmp_path: Path) -> None:
-    snapshot = tmp_path / "cola-manifest-snapshot.json"
-    subprocess.run(
-        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
-         "--emit-manifest", str(snapshot), "--checksum-manifest"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
-    )
-    (tmp_path / "cola-verify.json").write_text(
-        json.dumps({"ok": True, "status": "verified", "tools": 48, "keys": 165}), encoding="utf-8"
-    )
-    (tmp_path / "cola-prompts.json").write_text(
-        json.dumps({"ok": True, "tools": 48, "total_violations": 0}), encoding="utf-8"
-    )
-    (tmp_path / "cola-drift.json").write_text(
-        json.dumps({"ok": True, "tools": 48, "total_drift": 0}), encoding="utf-8"
-    )
+    _prepare_reports(tmp_path)
     summary = tmp_path / "cola-summary.json"
     subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
@@ -547,7 +531,7 @@ def test_bootstrap_portable_token_summary_passes(tmp_path: Path) -> None:
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
     assert summary.returncode == 0
-    assert summary.stdout.count("PASS") == 4
+    assert summary.stdout.count("PASS") == 5
     assert "FAIL" not in summary.stdout
 
 
@@ -590,7 +574,7 @@ def test_bootstrap_custom_output_then_report_summary(tmp_path: Path) -> None:
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
     assert summary.returncode == 0
-    assert summary.stdout.count("PASS") == 4
+    assert summary.stdout.count("PASS") == 5
 
 
 def test_bootstrap_reports_custom_output_config(tmp_path: Path) -> None:
@@ -628,7 +612,47 @@ def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
          "--report-summary", "--report-dir", str(report_dir)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
-    assert summary.stdout.count("PASS") == 4
+    assert summary.stdout.count("PASS") == 5
+
+
+def test_report_summary_modules_check_pass(tmp_path: Path) -> None:
+    _prepare_reports(tmp_path)
+    out = tmp_path / "cola-summary.json"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(tmp_path), "--json-out", str(out)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["ok"] is True
+    assert payload["checks"]["modules"]["ok"] is True
+    assert "2 modules, digest ok" == payload["checks"]["modules"]["detail"]
+
+
+def test_report_summary_missing_or_tampered_modules_fails(tmp_path: Path) -> None:
+    _prepare_reports(tmp_path)
+    modules_file = tmp_path / "cola-modules.json"
+    modules_file.unlink()
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(tmp_path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "modules" in proc.stdout and "FAIL" in proc.stdout
+
+    _prepare_reports(tmp_path)
+    modules_file = tmp_path / "cola-modules.json"
+    rows = json.loads(modules_file.read_text(encoding="utf-8"))
+    rows[0]["exists"] = False
+    modules_file.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(tmp_path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "modules  FAIL" in proc.stdout
 
 
 def test_bootstrap_writes_modules_json(tmp_path: Path) -> None:
@@ -695,27 +719,13 @@ def test_report_summary_passes_after_bootstrap_on_empty_dir(tmp_path: Path) -> N
          "--report-summary", "--report-dir", str(report_dir)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
-    assert proc.stdout.count("PASS") == 4
+    assert proc.stdout.count("PASS") == 5
     assert "FAIL" not in proc.stdout
     assert "48 tools, 165 keys" in proc.stdout
 
 
 def test_report_summary_json_out_artifact(tmp_path: Path) -> None:
-    snapshot = tmp_path / "cola-manifest-snapshot.json"
-    subprocess.run(
-        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
-         "--emit-manifest", str(snapshot), "--checksum-manifest"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
-    )
-    (tmp_path / "cola-verify.json").write_text(
-        json.dumps({"ok": True, "status": "verified", "tools": 48, "keys": 165}), encoding="utf-8"
-    )
-    (tmp_path / "cola-prompts.json").write_text(
-        json.dumps({"ok": True, "tools": 48, "total_violations": 0}), encoding="utf-8"
-    )
-    (tmp_path / "cola-drift.json").write_text(
-        json.dumps({"ok": True, "tools": 48, "total_drift": 0}), encoding="utf-8"
-    )
+    _prepare_reports(tmp_path)
     out = tmp_path / "cola-summary.json"
     subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
@@ -724,16 +734,13 @@ def test_report_summary_json_out_artifact(tmp_path: Path) -> None:
     )
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["ok"] is True
-    assert set(payload["checks"]) == {"verify", "prompts", "drift", "manifest"}
+    assert set(payload["checks"]) == {"verify", "prompts", "drift", "manifest", "modules"}
     assert all(check["ok"] for check in payload["checks"].values())
 
 
 def test_ci_chain_produces_all_artifacts(tmp_path: Path) -> None:
     steps = [
-        ["--emit-manifest", str(tmp_path / "cola-manifest-snapshot.json"), "--checksum-manifest", "--clean-audit-dir"],
-        ["--verify-only", "--strict", "--json-out", str(tmp_path / "cola-verify.json")],
-        ["--check-prompts", "--json-out", str(tmp_path / "cola-prompts.json")],
-        ["--diff-manifest", "--json-out", str(tmp_path / "cola-drift.json")],
+        ["--bootstrap-reports", str(tmp_path)],
         ["--report-summary", "--report-dir", str(tmp_path), "--json-out", str(tmp_path / "cola-summary.json")],
     ]
     for step in steps:
@@ -747,6 +754,7 @@ def test_ci_chain_produces_all_artifacts(tmp_path: Path) -> None:
         "cola-verify.json",
         "cola-prompts.json",
         "cola-drift.json",
+        "cola-modules.json",
         "cola-summary.json",
         "SHA256SUMS.txt",
     ]
@@ -757,52 +765,25 @@ def test_ci_chain_produces_all_artifacts(tmp_path: Path) -> None:
 
 
 def test_report_summary_all_ok(tmp_path: Path) -> None:
-    snapshot = tmp_path / "cola-manifest-snapshot.json"
-    subprocess.run(
-        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
-         "--emit-manifest", str(snapshot), "--checksum-manifest"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
-    )
-    (tmp_path / "cola-verify.json").write_text(
-        json.dumps({"ok": True, "status": "verified", "tools": 48, "keys": 165}), encoding="utf-8"
-    )
-    (tmp_path / "cola-prompts.json").write_text(
-        json.dumps({"ok": True, "tools": 48, "total_violations": 0, "violations": [], "counts": {}}),
-        encoding="utf-8",
-    )
-    (tmp_path / "cola-drift.json").write_text(
-        json.dumps({"ok": True, "tools": 48, "total_drift": 0, "configured": {}, "parser": {}}),
-        encoding="utf-8",
-    )
+    _prepare_reports(tmp_path)
     proc = subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
          "--report-summary", "--report-dir", str(tmp_path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
     out = proc.stdout
-    assert out.count("PASS") == 4
+    assert out.count("PASS") == 5
     assert "48 tools, 165 keys" in out
     assert "0 violations" in out
     assert "0 drift entries" in out
 
 
 def test_report_summary_detects_failed_report(tmp_path: Path) -> None:
-    snapshot = tmp_path / "cola-manifest-snapshot.json"
-    subprocess.run(
-        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
-         "--emit-manifest", str(snapshot), "--checksum-manifest"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
-    )
-    (tmp_path / "cola-verify.json").write_text(
-        json.dumps({"ok": True, "status": "verified", "tools": 48, "keys": 165}), encoding="utf-8"
-    )
+    _prepare_reports(tmp_path)
     (tmp_path / "cola-prompts.json").write_text(
         json.dumps({"ok": False, "tools": 48, "total_violations": 1,
                     "violations": ["Debug/Git/Broken: missing token"]}),
         encoding="utf-8",
-    )
-    (tmp_path / "cola-drift.json").write_text(
-        json.dumps({"ok": True, "tools": 48, "total_drift": 0}), encoding="utf-8"
     )
     proc = subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
@@ -812,7 +793,7 @@ def test_report_summary_detects_failed_report(tmp_path: Path) -> None:
     assert proc.returncode != 0
     assert "FAIL" in proc.stdout
     assert "1 violations" in proc.stdout
-    assert proc.stdout.count("PASS") == 3
+    assert proc.stdout.count("PASS") == 4
 
 
 def test_emit_manifest_deterministic_ordering(tmp_path: Path) -> None:
@@ -1698,4 +1679,5 @@ def _run_standalone() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(_run_standalone())
+
 

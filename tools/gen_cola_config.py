@@ -858,6 +858,7 @@ def summarize_reports(report_dir: Path) -> dict[str, object]:
         "prompts": report_dir / "cola-prompts.json",
         "drift": report_dir / "cola-drift.json",
         "manifest": report_dir / "cola-manifest-snapshot.json",
+        "modules": report_dir / "cola-modules.json",
     }
     result: dict[str, object] = {}
     ok = True
@@ -904,21 +905,35 @@ def summarize_reports(report_dir: Path) -> dict[str, object]:
 
     manifest = load("manifest")
     checksum_file = report_dir / "SHA256SUMS.txt"
-    digest_ok = False
-    if checksum_file.exists() and isinstance(manifest, list):
-        stored = {}
+    stored: dict[str, str] = {}
+    if checksum_file.exists():
         for line in checksum_file.read_text(encoding="utf-8").splitlines():
             if "  " in line:
                 digest, name = line.split("  ", 1)
                 stored[name.strip()] = digest.strip()
-        actual = hashlib.sha256(files["manifest"].read_bytes()).hexdigest()
-        digest_ok = stored.get("cola-manifest-snapshot.json") == actual
-    manifest_ok = isinstance(manifest, list) and bool(manifest) and digest_ok
+
+    def digest_matches(name: str) -> bool:
+        path = files[name]
+        return bool(stored.get(path.name)) and (
+            stored.get(path.name) == hashlib.sha256(path.read_bytes()).hexdigest()
+        )
+
+    manifest_digest_ok = digest_matches("manifest") if isinstance(manifest, list) else False
+    manifest_ok = isinstance(manifest, list) and bool(manifest) and manifest_digest_ok
     result["manifest"] = {
         "ok": manifest_ok,
-        "detail": f"{len(manifest) if isinstance(manifest, list) else '?'} tools, digest {'ok' if digest_ok else 'missing/stale'}",
+        "detail": f"{len(manifest) if isinstance(manifest, list) else '?'} tools, digest {'ok' if manifest_digest_ok else 'missing/stale'}",
     }
     ok = ok and manifest_ok
+
+    modules = load("modules")
+    modules_digest_ok = digest_matches("modules") if isinstance(modules, list) else False
+    modules_ok = isinstance(modules, list) and bool(modules) and modules_digest_ok
+    result["modules"] = {
+        "ok": modules_ok,
+        "detail": f"{len(modules) if isinstance(modules, list) else '?'} modules, digest {'ok' if modules_digest_ok else 'missing/stale'}",
+    }
+    ok = ok and modules_ok
 
     return {"ok": ok, "report_dir": str(report_dir), "checks": result}
 
