@@ -433,3 +433,26 @@ Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/dat
 **Notes:** two transient test failures during in-flight edits resolved on immediate re-run (71/71, 57/57). New informational `emitted` line in report-summary (6 PASS total now). In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_debugkit.py`, `tests/test_gen_cola_config.py`, `tools/debugkit.py`, `tools/gen_cola_config.py` — all compile and pass. Residual P2: pytest unavailable; BOM in `tests/test_gen_cola_config.py`.
 
 **NEXT:** round 18 — re-run battery; confirm in-flight edits landed; re-check 57/57, 48/165, 71/57 tests + 30/30 selftest, bootstrap(6), report-summary + summary-strict, manifest, git sync. Stop only on explicit human STOP.
+
+---
+
+# ROUND 18 SNAPSHOT — 2026-12-01 (HEAD fedb80a -> b4f034e, in-flight edits)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report (audit JSONs only under `$env:TEMP\opencode`).
+
+| Check | Result | Exact command + output excerpt |
+|-------|--------|--------------------------------|
+| 18-1 DIRNAME | PASS | `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` |
+| 18-2 gitconfigs + 57/57 | PASS | `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shorts=0 dupnames=0 dupshorts=0 bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shorts=48 dupnames=0 dupshorts=0 bad=0 inline=0`; `TOTAL_CMDS=57 PYTHON_ONLY=57 SHELL_HITS=0` |
+| 18-3 py_compile | PASS | `PY_COMPILE_TOTAL=27 FAILS=0` |
+| 18-4 standalone tests + selftest | PASS | background run completed: gen `ALL 73 TESTS PASSED RC=0`, debugkit `Summary: 57/57 passed, 0 failed RC=0`, selftest `30/30 PASS, 0 FAIL RC=0`. No transients. |
+| 18-5 audits | PASS | verify `48 tools, 165 keys` RC=0; prompts `0 violations (5 argprompt, 2 revprompt)` RC=0; drift `0 entries` RC=0; checksum `48 tools, 165 keys` RC=0 |
+| 18-6 bootstrap (6) + report-summary | PASS | `--bootstrap-reports $env:TEMP\opencode\cola-audit-r18 --clean-audit-dir` -> `BOOT_RC=0`, `ARTIFACTS=6`; `--report-summary` -> 6 PASS lines: `verify`, `prompts`, `drift`, `manifest`, `modules`, `emitted PASS missing (allowed)`, `SUM_RC=0` |
+| 18-7 summary-strict | PASS with precondition | plain `--summary-strict` on bootstrap-only dir: `emitted FAIL missing (strict requires emitted snapshot)`, `RC=1` (expected: tests `test_strict_fails_on_missing_emitted_snapshot` assert this). Generated prerequisite: `--emit-manifest $tmp\cola-emitted-snapshot.json` RC=0 + `--verify-only --strict --json-out $tmp\cola-verify.json --checksum-manifest` RC=0 -> re-run `--summary-strict` -> all 6 PASS incl. `emitted PASS 48 tools, digest ok`, `STRICT_RC=0`. Caveat: bootstrap alone is insufficient for strict mode; documented test expectation. |
+| 18-8 checksum / XLSX / bundle | PASS | `MANIFEST entries=9 MISMATCHES=[]`; `SHA256SUMS_MATCH=True`; `SETUP.xlsx testzip=None sheets=8` (both); `BUNDLE testzip=None entries=13` |
+| 18-9 pytest collection | BLOCKED | `py -3 -m pytest --collect-only -q` -> `No module named pytest` (host env) |
+| 18-10 git sync | PASS | `AHEAD_BEHIND= 0 0`, remote `cerealscripter/offline-e2e-playwright-kit`; no push by verifier |
+
+**Notes:** no defects. In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_debugkit.py`, `tests/test_gen_cola_config.py`, `tools/debugkit.py`, `tools/gen_cola_config.py` — all compiled and passed at run time. Residual P2: pytest unavailable; BOM in `tests/test_gen_cola_config.py`; summary-strict needs emitted snapshot + refreshed SHA256SUMS.
+
+**NEXT:** round 19 — re-run battery; confirm in-flight edits landed; re-check 57/57, 48/165, 73/57 tests + 30/30 selftest, bootstrap(6), report-summary(6) + summary-strict (with emitted snapshot), manifest, git sync. Stop only on explicit human STOP.
