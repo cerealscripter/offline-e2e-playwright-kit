@@ -292,6 +292,10 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                 top_symbols.append({"name": node.target.id, "kind": "variable", "line": node.lineno})
 
+        module_aliases: dict[str, str] = {}
+        symbol_aliases: dict[str, tuple[str, str]] = {}
+
+        # Pass 1: collect counts, top-level symbols, imports, and alias tables.
         for node in ast.walk(parsed.tree):
             if isinstance(node, ast.FunctionDef):
                 counts["functions"] += 1
@@ -304,29 +308,38 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
                 counts["imports"] += 1
                 for alias in node.names:
                     top_mod = alias.name.split(".", 1)[0]
+                    bound_name = (alias.asname or top_mod).split(".", 1)[0]
+                    module_aliases[bound_name] = top_mod
                     if top_mod in RISKY_MODULES:
                         flags.append({
                             "file": parsed.rel_path,
                             "line": node.lineno,
-                            "kind": top_mod.lstrip("_") if "pickle" in top_mod.lower() else top_mod,
-                            "detail": f"import {alias.name}",
+                            "kind": "pickle" if "pickle" in top_mod.lower() else top_mod,
+                            "detail": f"import {alias.name}" + (f" as {alias.asname}" if alias.asname else ""),
                         })
             elif isinstance(node, ast.ImportFrom):
                 counts["imports"] += 1
                 mod = node.module or ""
                 top_mod = mod.split(".", 1)[0]
+                for alias in node.names:
+                    bound = alias.asname or alias.name
+                    if mod:
+                        symbol_aliases[bound] = (top_mod, alias.name)
                 if top_mod in RISKY_MODULES:
                     flags.append({
                         "file": parsed.rel_path,
                         "line": node.lineno,
                         "kind": "pickle" if "pickle" in top_mod.lower() else top_mod,
-                        "detail": f"from {mod} import {', '.join(a.name for a in node.names)}",
+                        "detail": f"from {mod} import {', '.join(a.name + (f' as {a.asname}' if a.asname else '') for a in node.names)}",
                     })
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
                 counts["loops"] += 1
             elif isinstance(node, ast.ExceptHandler):
                 counts["excepts"] += 1
-            elif isinstance(node, ast.Assert):
+
+        # Pass 2: flag asserts and dangerous calls (including resolved module/symbol aliases).
+        for node in ast.walk(parsed.tree):
+            if isinstance(node, ast.Assert):
                 totals["asserts"] += 1
                 flags.append({
                     "file": parsed.rel_path,
@@ -336,20 +349,45 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
                 })
             elif isinstance(node, ast.Call):
                 func = node.func
-                if isinstance(func, ast.Name) and func.id in RISKY_CALL_NAMES:
-                    flags.append({
-                        "file": parsed.rel_path,
-                        "line": node.lineno,
-                        "kind": func.id,
-                        "detail": f"call {func.id}(...)",
-                    })
-                elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-                    if func.value.id in RISKY_MODULES:
+                if isinstance(func, ast.Name):
+                    if func.id in RISKY_CALL_NAMES:
                         flags.append({
                             "file": parsed.rel_path,
                             "line": node.lineno,
-                            "kind": "pickle" if "pickle" in func.value.id.lower() else func.value.id,
-                            "detail": f"call {func.value.id}.{func.attr}(...)",
+                            "kind": func.id,
+                            "detail": f"call {func.id}(...)",
+                        })
+                    elif func.id in symbol_aliases:
+                        orig_mod, orig_sym = symbol_aliases[func.id]
+                        if orig_mod in RISKY_MODULES:
+                            kind = "pickle" if "pickle" in orig_mod.lower() else orig_mod
+                            flags.append({
+                                "file": parsed.rel_path,
+                                "line": node.lineno,
+                                "kind": kind,
+                                "detail": f"call {func.id}(...) -> {orig_mod}.{orig_sym}",
+                            })
+                        elif orig_mod == "builtins" and orig_sym in RISKY_CALL_NAMES:
+                            flags.append({
+                                "file": parsed.rel_path,
+                                "line": node.lineno,
+                                "kind": orig_sym,
+                                "detail": f"call {func.id}(...) -> builtins.{orig_sym}",
+                            })
+                elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                    resolved_mod = module_aliases.get(func.value.id, func.value.id)
+                    if resolved_mod in RISKY_MODULES:
+                        kind = "pickle" if "pickle" in resolved_mod.lower() else resolved_mod
+                        alias_note = (
+                            f" -> {resolved_mod}.{func.attr}"
+                            if resolved_mod != func.value.id
+                            else ""
+                        )
+                        flags.append({
+                            "file": parsed.rel_path,
+                            "line": node.lineno,
+                            "kind": kind,
+                            "detail": f"call {func.value.id}.{func.attr}(...){alias_note}",
                         })
 
         for key in ("functions", "async_functions", "classes", "imports", "loops", "excepts"):
@@ -1507,6 +1545,171 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
     }
 
 
+def _parse_coverage_xml_dict(file_path: Path) -> dict[str, Any]:
+    raw = file_path.read_text(encoding="utf-8", errors="replace")
+    if not raw.strip():
+        raise ValueError(f"Empty XML file: {file_path}")
+    root = ET.fromstring(raw)
+    if root.tag != "coverage":
+        raise ValueError(f"Expected <coverage> root tag in {file_path}, got <{root.tag}>")
+
+    def _float_attr(elem: ET.Element, key: str, default: float = 0.0) -> float:
+        try:
+            return float(elem.attrib.get(key, default) or default)
+        except ValueError:
+            return default
+
+    def _int_attr(elem: ET.Element, key: str, default: int = 0) -> int:
+        try:
+            return int(float(elem.attrib.get(key, default) or default))
+        except ValueError:
+            return default
+
+    file_stats: dict[str, dict[str, Any]] = {}
+    for cls_el in root.iter("class"):
+        fname = cls_el.attrib.get("filename") or cls_el.attrib.get("name") or "<unknown>"
+        rec = file_stats.setdefault(fname, {
+            "file": fname,
+            "lines_valid": 0,
+            "lines_covered": 0,
+            "missed_lines": [],
+            "class_rates": [],
+        })
+        rec["class_rates"].append(_float_attr(cls_el, "line-rate", 0.0))
+        lines_el = cls_el.find("lines")
+        if lines_el is not None:
+            for line_el in lines_el.findall("line"):
+                num = _int_attr(line_el, "number", 0)
+                hits = _int_attr(line_el, "hits", 0)
+                rec["lines_valid"] += 1
+                if hits > 0:
+                    rec["lines_covered"] += 1
+                elif num > 0:
+                    rec["missed_lines"].append(num)
+
+    files_out: list[dict[str, Any]] = []
+    for fname, rec in file_stats.items():
+        lv = rec["lines_valid"]
+        lc = rec["lines_covered"]
+        if lv > 0:
+            rate = round((lc / lv) * 100.0, 2)
+        else:
+            avg_r = sum(rec["class_rates"]) / len(rec["class_rates"]) if rec["class_rates"] else 0.0
+            rate = round(avg_r * 100.0, 2)
+        missed = sorted(set(rec["missed_lines"]))
+        files_out.append({
+            "file": fname,
+            "line_rate_pct": rate,
+            "lines_valid": lv,
+            "lines_covered": lc,
+            "missed_count": len(missed),
+            "missed_lines_sample": missed[:20],
+        })
+
+    files_out.sort(key=lambda r: (r["line_rate_pct"], -r["missed_count"], r["file"]))
+
+    line_rate_pct = round(_float_attr(root, "line-rate", 0.0) * 100.0, 2)
+    branch_rate_pct = round(_float_attr(root, "branch-rate", 0.0) * 100.0, 2)
+    lines_valid = _int_attr(root, "lines-valid", sum(f["lines_valid"] for f in files_out))
+    lines_covered = _int_attr(root, "lines-covered", sum(f["lines_covered"] for f in files_out))
+    branches_valid = _int_attr(root, "branches-valid", 0)
+    branches_covered = _int_attr(root, "branches-covered", 0)
+
+    return {
+        "command": "trace-parse",
+        "kind": "coverage-xml",
+        "file": str(file_path),
+        "summary": {
+            "line_rate_pct": line_rate_pct,
+            "branch_rate_pct": branch_rate_pct,
+            "lines_valid": lines_valid,
+            "lines_covered": lines_covered,
+            "branches_valid": branches_valid,
+            "branches_covered": branches_covered,
+            "file_count": len(files_out),
+        },
+        "worst_covered_files": files_out[:15],
+        "files": files_out,
+    }
+
+
+_PYTEST_LOG_LEVEL_RE = re.compile(
+    r"^(?:\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s+)?"
+    r"(?:\[(?P<lvl1>DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\]|(?P<lvl2>DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\s+)"
+    r"(?P<rest>.*)$"
+)
+_PYTEST_OUTCOME_RE = re.compile(r"^(?P<kind>FAILED|ERROR)\s+(?P<target>\S+?)(?:\s+-\s+(?P<msg>.*))?$")
+_PYTEST_WARN_RE = re.compile(r"\b([A-Za-z0-9_]*Warning):\s*(.+)")
+
+
+def _parse_pytest_log_dict(file_path: Path) -> dict[str, Any]:
+    text = file_path.read_text(encoding="utf-8", errors="replace")
+    if not text.strip():
+        raise ValueError(f"Empty pytest log file: {file_path}")
+
+    level_counts: Counter[str] = Counter()
+    warning_groups: dict[str, dict[str, Any]] = {}
+    error_groups: dict[str, dict[str, Any]] = {}
+    failed_tests: list[str] = []
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        m_lvl = _PYTEST_LOG_LEVEL_RE.match(line)
+        if m_lvl:
+            lvl = (m_lvl.group("lvl1") or m_lvl.group("lvl2") or "INFO").upper()
+            if lvl == "WARN":
+                lvl = "WARNING"
+            level_counts[lvl] += 1
+            body = m_lvl.group("rest").strip()
+            norm = _normalize_error_message(body)
+            if lvl == "WARNING":
+                g = warning_groups.setdefault(norm, {"message": norm, "sample": body[:240], "count": 0})
+                g["count"] += 1
+            elif lvl in ("ERROR", "CRITICAL"):
+                g = error_groups.setdefault(norm, {"message": norm, "sample": body[:240], "count": 0})
+                g["count"] += 1
+            continue
+
+        m_out = _PYTEST_OUTCOME_RE.match(line)
+        if m_out:
+            kind = m_out.group("kind")
+            target = m_out.group("target")
+            msg = (m_out.group("msg") or f"{kind} {target}").strip()
+            level_counts[kind] += 1
+            failed_tests.append(target)
+            norm = _normalize_error_message(msg)
+            g = error_groups.setdefault(norm, {"message": norm, "sample": msg[:240], "count": 0})
+            g["count"] += 1
+            continue
+
+        m_warn = _PYTEST_WARN_RE.search(line)
+        if m_warn:
+            wtype, wbody = m_warn.group(1), m_warn.group(2).strip()
+            level_counts["WARNING"] += 1
+            norm = f"{wtype}: {_normalize_error_message(wbody)}"
+            g = warning_groups.setdefault(norm, {"message": norm, "sample": f"{wtype}: {wbody}"[:240], "count": 0})
+            g["count"] += 1
+
+    warnings_ranked = sorted(warning_groups.values(), key=lambda x: (-x["count"], x["message"]))
+    errors_ranked = sorted(error_groups.values(), key=lambda x: (-x["count"], x["message"]))
+
+    return {
+        "command": "trace-parse",
+        "kind": "pytest-log",
+        "file": str(file_path),
+        "total_lines": len(text.splitlines()),
+        "level_counts": dict(sorted(level_counts.items())),
+        "warning_total": sum(w["count"] for w in warnings_ranked),
+        "error_total": sum(e["count"] for e in errors_ranked),
+        "warning_frequency": warnings_ranked[:25],
+        "error_frequency": errors_ranked[:25],
+        "failed_tests": sorted(set(failed_tests))[:50],
+    }
+
+
 def analyze_trace_parse(file_path: Path, kind: str = "auto") -> dict[str, Any]:
     if not file_path.exists():
         raise FileNotFoundError(f"Trace file does not exist: {file_path}")
@@ -1518,16 +1721,38 @@ def analyze_trace_parse(file_path: Path, kind: str = "auto") -> dict[str, Any]:
         if zipfile.is_zipfile(file_path):
             chosen = "playwright-zip"
         else:
-            head = file_path.read_bytes()[:512].decode("utf-8", errors="replace").lstrip()
+            head = file_path.read_bytes()[:4096].decode("utf-8", errors="replace").lstrip()
             if file_path.suffix.lower() == ".xml" or head.startswith("<"):
-                chosen = "junit"
+                chosen = "coverage-xml" if "<coverage" in head[:512] else "junit"
             else:
-                chosen = "git-trace"
+                has_git_trace = any(
+                    _GIT_TRACE_RE.match(ln.strip()) or ln.strip().startswith("trace:")
+                    for ln in head.splitlines()[:30]
+                )
+                if has_git_trace:
+                    chosen = "git-trace"
+                elif (
+                    file_path.name.lower().startswith("pytest")
+                    or file_path.suffix.lower() == ".log"
+                    or any(
+                        _PYTEST_LOG_LEVEL_RE.match(ln.strip())
+                        or _PYTEST_OUTCOME_RE.match(ln.strip())
+                        or _PYTEST_WARN_RE.search(ln)
+                        for ln in head.splitlines()[:50]
+                    )
+                ):
+                    chosen = "pytest-log"
+                else:
+                    chosen = "git-trace"
 
     if chosen == "playwright-zip":
         return _parse_playwright_zip(file_path)
+    if chosen == "coverage-xml":
+        return _parse_coverage_xml_dict(file_path)
     if chosen == "junit":
         return _parse_junit_xml_dict(file_path)
+    if chosen == "pytest-log":
+        return _parse_pytest_log_dict(file_path)
     if chosen == "git-trace":
         text = file_path.read_text(encoding="utf-8", errors="replace")
         return _parse_git_trace_text(text, file_path)
@@ -1556,6 +1781,28 @@ def format_trace_parse(data: dict[str, Any]) -> str:
         )
         for c in data["slowest"][:5]:
             lines.append(f"  slow: {c['time']}s {c['classname']}::{c['name']} [{c['status']}]")
+    elif kind == "coverage-xml":
+        s = data["summary"]
+        lines.append(
+            f"Line rate: {s['line_rate_pct']}% ({s['lines_covered']}/{s['lines_valid']}) | "
+            f"Branch rate: {s['branch_rate_pct']}% ({s['branches_covered']}/{s['branches_valid']}) | "
+            f"Files: {s['file_count']}"
+        )
+        lines.append("Worst covered files:")
+        for fc in data["worst_covered_files"][:10]:
+            lines.append(
+                f"  - {fc['line_rate_pct']:>6.2f}% ({fc['lines_covered']}/{fc['lines_valid']}) "
+                f"missed={fc['missed_count']} {fc['file']}"
+            )
+    elif kind == "pytest-log":
+        lines.append(
+            f"Lines: {data['total_lines']} | Levels: {data['level_counts'] or 'none'} | "
+            f"Warnings: {data['warning_total']} | Errors: {data['error_total']}"
+        )
+        for e in data["error_frequency"][:10]:
+            lines.append(f"  err ({e['count']}x): {e['message']}")
+        for w in data["warning_frequency"][:10]:
+            lines.append(f"  warn ({w['count']}x): {w['message']}")
     elif kind == "playwright-zip":
         lines.append(
             f"Entries: {data['archive_entries']} | Bytes: {data['total_uncompressed_bytes']} | "
@@ -1586,12 +1833,79 @@ def _normalize_error_message(msg: str) -> str:
 
 def analyze_error_triage(junit_path: Path, top: int = 10) -> dict[str, Any]:
     if not junit_path.exists():
-        raise FileNotFoundError(f"JUnit XML does not exist: {junit_path}")
+        raise FileNotFoundError(f"Report file does not exist: {junit_path}")
     raw = junit_path.read_text(encoding="utf-8", errors="replace")
     if not raw.strip():
-        raise ValueError(f"JUnit XML is empty: {junit_path}")
+        raise ValueError(f"Report file is empty: {junit_path}")
+
+    # Support pytest.log triage when a .log / non-XML text file is provided
+    stripped = raw.lstrip()
+    if junit_path.suffix.lower() != ".xml" and not stripped.startswith("<"):
+        log_data = _parse_pytest_log_dict(junit_path)
+        root_causes = [
+            {
+                "type": "LogError",
+                "normalized_message": e["message"],
+                "sample_message": e["sample"],
+                "count": e["count"],
+                "tests": log_data["failed_tests"],
+            }
+            for e in log_data["error_frequency"]
+        ] + [
+            {
+                "type": "Warning",
+                "normalized_message": w["message"],
+                "sample_message": w["sample"],
+                "count": w["count"],
+                "tests": [],
+            }
+            for w in log_data["warning_frequency"]
+        ]
+        root_causes.sort(key=lambda g: (-g["count"], g["type"], g["normalized_message"]))
+        return {
+            "command": "error-triage",
+            "source_kind": "pytest-log",
+            "file": str(junit_path),
+            "totals": {
+                "testcases": len(log_data["failed_tests"]),
+                "failures": log_data["error_total"],
+                "errors": log_data["warning_total"],
+                "unique_root_causes": len(root_causes),
+            },
+            "warning_frequency": log_data["warning_frequency"][:top],
+            "error_frequency": log_data["error_frequency"][:top],
+            "root_causes": root_causes[:top],
+            "slowest_tests": [],
+        }
 
     root = ET.fromstring(raw)
+    if root.tag == "coverage":
+        cov_data = _parse_coverage_xml_dict(junit_path)
+        worst = cov_data["worst_covered_files"][:top]
+        return {
+            "command": "error-triage",
+            "source_kind": "coverage-xml",
+            "file": str(junit_path),
+            "totals": {
+                "testcases": cov_data["summary"]["file_count"],
+                "failures": sum(1 for f in cov_data["files"] if f["line_rate_pct"] < 100.0),
+                "errors": 0,
+                "unique_root_causes": len(worst),
+            },
+            "coverage_summary": cov_data["summary"],
+            "root_causes": [
+                {
+                    "type": "LowCoverage",
+                    "normalized_message": f"{f['line_rate_pct']}% covered ({f['missed_count']} missed lines)",
+                    "sample_message": f["file"],
+                    "count": f["missed_count"],
+                    "tests": [f["file"]],
+                }
+                for f in worst
+            ],
+            "slowest_tests": [],
+        }
+
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     all_cases: list[dict[str, Any]] = []
     total_failures = 0
@@ -1702,6 +2016,97 @@ def _extract_python_symbols(parsed: ParsedPythonFile) -> list[str]:
     return sorted(set(syms))
 
 
+def _ast_collect_refs(node: ast.AST) -> set[str]:
+    """Collect all identifier-ish references from an AST subtree."""
+    refs: set[str] = set()
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name):
+            refs.add(sub.id)
+        elif isinstance(sub, ast.Attribute):
+            refs.add(sub.attr)
+        elif isinstance(sub, ast.Import):
+            for a in sub.names:
+                refs.update(a.name.split("."))
+                if a.asname:
+                    refs.add(a.asname)
+        elif isinstance(sub, ast.ImportFrom):
+            if sub.module:
+                refs.update(sub.module.split("."))
+            for a in sub.names:
+                refs.add(a.name)
+                if a.asname:
+                    refs.add(a.asname)
+    return refs
+
+
+def _collect_reexports(parsed: ParsedPythonFile) -> set[str]:
+    """Names a module re-exports via `from x import y` or `__all__`."""
+    if parsed.tree is None:
+        return set()
+    out: set[str] = set()
+    for node in parsed.tree.body:
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name != "*":
+                    out.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == "__all__" and isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
+                    for elt in node.value.elts:
+                        if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                            out.add(elt.value)
+    return out
+
+
+def _is_fixture_decorator(dec: ast.AST) -> bool:
+    if isinstance(dec, ast.Attribute):
+        return dec.attr == "fixture" and isinstance(dec.value, ast.Name) and dec.value.id == "pytest"
+    if isinstance(dec, ast.Call):
+        return _is_fixture_decorator(dec.func)
+    if isinstance(dec, ast.Name):
+        return dec.id == "fixture"
+    return False
+
+
+def _scan_fixture_definitions(path: Path, root: Path) -> dict[str, dict[str, Any]]:
+    """Map fixture name -> {refs, params, line} from a conftest.py file."""
+    parsed = parse_python_file(path, root)
+    if parsed.error or parsed.tree is None:
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for node in parsed.tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not any(_is_fixture_decorator(d) for d in node.decorator_list):
+            continue
+        params = {a.arg for a in (*node.args.args, *node.args.kwonlyargs)}
+        refs = _ast_collect_refs(node) - params
+        result[node.name] = {
+            "name": node.name,
+            "line": node.lineno,
+            "file": parsed.rel_path,
+            "refs": sorted(refs),
+            "params": sorted(params),
+        }
+    return result
+
+
+def _scan_injected_fixtures(test_path: Path, root: Path) -> dict[str, set[str]]:
+    """Map each test function name -> set of parameter names (potential fixtures)."""
+    parsed = parse_python_file(test_path, root)
+    if parsed.error or parsed.tree is None:
+        return {}
+    out: dict[str, set[str]] = {}
+    for node in parsed.tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            out[node.name] = {a.arg for a in (*node.args.args, *node.args.kwonlyargs)}
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            for sub in node.body:
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and sub.name.startswith("test_"):
+                    out[f"{node.name}.{sub.name}"] = {a.arg for a in (*sub.args.args, *sub.args.kwonlyargs)}
+    return out
+
+
 def _scan_test_references(test_path: Path, root: Path) -> tuple[set[str], dict[str, set[str]], str | None]:
     """Return (file_level_refs, {test_func_name: refs}, parse_error)."""
     parsed = parse_python_file(test_path, root)
@@ -1710,36 +2115,15 @@ def _scan_test_references(test_path: Path, root: Path) -> tuple[set[str], dict[s
         tokens = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", parsed.source))
         return tokens, {}, parsed.error
 
-    def collect_refs(node: ast.AST) -> set[str]:
-        refs: set[str] = set()
-        for sub in ast.walk(node):
-            if isinstance(sub, ast.Name):
-                refs.add(sub.id)
-            elif isinstance(sub, ast.Attribute):
-                refs.add(sub.attr)
-            elif isinstance(sub, ast.Import):
-                for a in sub.names:
-                    refs.update(a.name.split("."))
-                    if a.asname:
-                        refs.add(a.asname)
-            elif isinstance(sub, ast.ImportFrom):
-                if sub.module:
-                    refs.update(sub.module.split("."))
-                for a in sub.names:
-                    refs.add(a.name)
-                    if a.asname:
-                        refs.add(a.asname)
-        return refs
-
-    all_refs = collect_refs(parsed.tree)
+    all_refs = _ast_collect_refs(parsed.tree)
     per_test: dict[str, set[str]] = {}
     for node in parsed.tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-            per_test[node.name] = collect_refs(node)
+            per_test[node.name] = _ast_collect_refs(node)
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
             for sub in node.body:
                 if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and sub.name.startswith("test_"):
-                    per_test[f"{node.name}.{sub.name}"] = collect_refs(sub)
+                    per_test[f"{node.name}.{sub.name}"] = _ast_collect_refs(sub)
     return all_refs, per_test, None
 
 
@@ -1777,26 +2161,70 @@ def analyze_diff_impact(repo: Path, base: str = "HEAD~1", include_worktree: bool
 
     changed_sorted = sorted(changed)
     symbol_map: dict[str, list[str]] = {}
+    reexport_map: dict[str, list[str]] = {}
     stem_map: dict[str, str] = {}
 
     for rel in changed_sorted:
         p = git_root / rel
         if p.suffix == ".py" and p.exists():
             parsed = parse_python_file(p, git_root)
-            syms = _extract_python_symbols(parsed)
-            symbol_map[rel] = syms
+            syms = set(_extract_python_symbols(parsed))
+            reexports = _collect_reexports(parsed)
+            syms.update(reexports)
+            symbol_map[rel] = sorted(syms)
+            reexport_map[rel] = sorted(reexports)
             stem_map[rel] = p.stem
         else:
             symbol_map[rel] = []
+            reexport_map[rel] = []
             stem_map[rel] = Path(rel).stem
 
-    # Collect test files
+    # Collect test files and conftest.py fixtures
     test_files: list[Path] = []
+    conftest_files: list[Path] = []
     for _, py_list, _ in [iter_python_files(git_root)]:
         for pyf in py_list:
             rel_p = _rel_posix(pyf, git_root)
+            if pyf.name == "conftest.py":
+                conftest_files.append(pyf)
             if pyf.name.startswith("test_") or "/tests/" in f"/{rel_p}":
                 test_files.append(pyf)
+
+    all_changed_symbols: set[str] = set()
+    for ch_file in changed_sorted:
+        all_changed_symbols.update(symbol_map.get(ch_file, []))
+    all_changed_symbols.update(stem_map.values())
+
+    # Map fixture name -> matched changed files/symbols based on fixture body refs.
+    fixture_impacts: list[dict[str, Any]] = []
+    fixtures_by_name: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for cf in sorted(conftest_files, key=lambda p: _rel_posix(p, git_root)):
+        for fname, finfo in _scan_fixture_definitions(cf, git_root).items():
+            refs = set(finfo["refs"])
+            matched_files: set[str] = set()
+            matched_syms: set[str] = set()
+            for ch_file in changed_sorted:
+                ch_syms = set(symbol_map.get(ch_file, []))
+                hits = ch_syms & refs
+                if hits or stem_map.get(ch_file) in refs:
+                    matched_files.add(ch_file)
+                    matched_syms.update(hits)
+            finfo["matched_changed_files"] = sorted(matched_files)
+            finfo["matched_symbols"] = sorted(matched_syms)
+            fixtures_by_name[fname].append(finfo)
+            if matched_files:
+                fixture_impacts.append({
+                    "fixture": fname,
+                    "conftest": finfo["file"],
+                    "line": finfo["line"],
+                    "matched_changed_files": sorted(matched_files),
+                    "matched_symbols": sorted(matched_syms),
+                })
+    fixture_impacts.sort(key=lambda f: (f["fixture"], f["conftest"]))
+
+    injected_by_test: dict[str, dict[str, set[str]]] = {}
+    for tf in test_files:
+        injected_by_test[_rel_posix(tf, git_root)] = _scan_injected_fixtures(tf, git_root)
 
     impacted: list[dict[str, Any]] = []
     covered_changed: set[str] = set()
@@ -1807,6 +2235,7 @@ def analyze_diff_impact(repo: Path, base: str = "HEAD~1", include_worktree: bool
         matched_syms: set[str] = set()
         matched_files: set[str] = set()
         matched_test_funcs: list[str] = []
+        via_fixtures: list[str] = []
 
         for ch_file in changed_sorted:
             if tf_rel == ch_file:
@@ -1820,17 +2249,35 @@ def analyze_diff_impact(repo: Path, base: str = "HEAD~1", include_worktree: bool
                 matched_files.add(ch_file)
                 matched_syms.update(sym_hits)
 
+        # Fixture injection: a test that requests a fixture inherits the
+        # fixture's linkage to changed symbols even if never naming them.
+        injections = injected_by_test.get(tf_rel, {})
+        for tname, params in injections.items():
+            for fname in sorted(params):
+                for finfo in fixtures_by_name.get(fname, []):
+                    if not finfo["matched_changed_files"]:
+                        continue
+                    if fname not in via_fixtures:
+                        via_fixtures.append(fname)
+                    matched_files.update(finfo["matched_changed_files"])
+                    matched_syms.update(finfo["matched_symbols"])
+
         if matched_files:
             covered_changed.update(matched_files)
             target_tokens = matched_syms | {stem_map[f] for f in matched_files}
             for tname, trefs in sorted(per_test_refs.items()):
                 if trefs & target_tokens:
                     matched_test_funcs.append(tname)
+            # Tests reached only via fixture injection still count.
+            for tname, params in sorted(injections.items()):
+                if any(p in via_fixtures for p in params) and tname not in matched_test_funcs:
+                    matched_test_funcs.append(tname)
             impacted.append({
                 "test_file": tf_rel,
                 "matched_changed_files": sorted(matched_files),
                 "matched_symbols": sorted(matched_syms),
                 "matched_test_functions": matched_test_funcs,
+                "via_fixtures": via_fixtures,
             })
 
     unmapped = sorted(set(changed_sorted) - covered_changed)
@@ -1841,6 +2288,8 @@ def analyze_diff_impact(repo: Path, base: str = "HEAD~1", include_worktree: bool
         "empty_repo": False,
         "changed_files": changed_sorted,
         "symbol_map": symbol_map,
+        "reexport_map": reexport_map,
+        "fixture_impacts": fixture_impacts,
         "impacted_tests": impacted,
         "unmapped_changed": unmapped,
     }
@@ -1855,13 +2304,22 @@ def format_diff_impact(data: dict[str, Any]) -> str:
     ]
     for f in data["changed_files"]:
         syms = data["symbol_map"].get(f, [])
-        lines.append(f"  changed: {f} -> symbols={syms[:12]}")
+        rex = data.get("reexport_map", {}).get(f, [])
+        lines.append(f"  changed: {f} -> symbols={syms[:12]}" + (f" reexports={rex[:8]}" if rex else ""))
+    if data.get("fixture_impacts"):
+        lines.append("Fixture impacts:")
+        for fi in data["fixture_impacts"]:
+            lines.append(
+                f"  - {fi['fixture']} ({fi['conftest']}:{fi['line']}): "
+                f"files={fi['matched_changed_files']} symbols={fi['matched_symbols']}"
+            )
     if data["impacted_tests"]:
         lines.append("Impacted tests:")
         for imp in data["impacted_tests"]:
+            fi_note = f" via_fixtures={imp['via_fixtures']}" if imp.get("via_fixtures") else ""
             lines.append(
                 f"  - {imp['test_file']}: files={imp['matched_changed_files']} "
-                f"symbols={imp['matched_symbols']} tests={imp['matched_test_functions']}"
+                f"symbols={imp['matched_symbols']} tests={imp['matched_test_functions']}{fi_note}"
             )
     if data["unmapped_changed"]:
         lines.append(f"Unmapped changed files: {', '.join(data['unmapped_changed'])}")
@@ -2256,9 +2714,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_bis.add_argument("bad", help="Known-bad revision.")
     p_bis.add_argument("--test-expr", default=None, help="Optional pytest target/expression for template.")
 
-    p_tr = sub.add_parser("trace-parse", parents=[sub_common], help="Parse GIT_TRACE, JUnit XML, or Playwright trace ZIP listings.")
-    p_tr.add_argument("file", help="Trace file path.")
-    p_tr.add_argument("--kind", choices=("auto", "git-trace", "junit", "playwright-zip"), default="auto")
+    p_tr = sub.add_parser("trace-parse", parents=[sub_common], help="Parse GIT_TRACE, JUnit XML, Cobertura coverage.xml, pytest.log, or Playwright trace ZIP.")
+    p_tr.add_argument("file", help="Trace or log file path.")
+    p_tr.add_argument(
+        "--kind",
+        choices=("auto", "git-trace", "junit", "playwright-zip", "coverage-xml", "pytest-log"),
+        default="auto",
+    )
 
     p_err = sub.add_parser("error-triage", parents=[sub_common], help="Group JUnit XML failures/errors by root cause and rank slowest tests.")
     p_err.add_argument("junit_xml", help="Path to JUnit XML report.")

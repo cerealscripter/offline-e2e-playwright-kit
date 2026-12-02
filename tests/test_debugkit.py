@@ -355,6 +355,169 @@ def test_diff_impact_maps_changed_symbols_to_tests(tmp_path: Path):
     assert "test_add" in data["impacted_tests"][0]["matched_test_functions"]
 
 
+def test_ast_summary_alias_tracking(tmp_path: Path):
+    src = tmp_path / "aliases.py"
+    src.write_text(
+        "import subprocess as sp\n"
+        "from pickle import loads as unpickle\n"
+        "from builtins import eval as safe_eval\n\n"
+        "def run_all():\n"
+        "    sp.run(['echo', 'hi'])\n"
+        "    unpickle(b'...')\n"
+        "    safe_eval('1+1')\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["ast-summary", str(src), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    flags = data["flags"]
+    details = [f["detail"] for f in flags]
+
+    sp_calls = [f for f in flags if f["kind"] == "subprocess" and "sp.run" in f["detail"]]
+    assert sp_calls, f"aliased subprocess call not flagged: {details}"
+    assert any("-> subprocess.run" in f["detail"] for f in sp_calls)
+
+    pickle_calls = [f for f in flags if f["kind"] == "pickle" and "unpickle" in f["detail"]]
+    assert pickle_calls, f"aliased pickle.loads call not flagged: {details}"
+    assert any("-> pickle.loads" in f["detail"] for f in pickle_calls)
+
+    eval_calls = [f for f in flags if f["kind"] == "eval" and "safe_eval" in f["detail"]]
+    assert eval_calls, f"aliased builtins.eval call not flagged: {details}"
+    assert any("-> builtins.eval" in f["detail"] for f in eval_calls)
+
+
+def test_trace_parse_coverage_xml_and_pytest_log(tmp_path: Path):
+    coverage = tmp_path / "coverage.xml"
+    coverage.write_text(
+        '<?xml version="1.0" ?>\n'
+        '<coverage line-rate="0.75" branch-rate="0.5" lines-covered="6" lines-valid="8" '
+        'branches-covered="1" branches-valid="2">\n'
+        '  <packages>\n'
+        '    <package name="pkg">\n'
+        '      <classes>\n'
+        '        <class name="good.py" filename="pkg/good.py" line-rate="1.0" branch-rate="1.0">\n'
+        '          <lines><line number="1" hits="1"/><line number="2" hits="1"/></lines>\n'
+        '        </class>\n'
+        '        <class name="bad.py" filename="pkg/bad.py" line-rate="0.25" branch-rate="0.0">\n'
+        '          <lines>\n'
+        '            <line number="1" hits="1"/>\n'
+        '            <line number="2" hits="0"/>\n'
+        '            <line number="3" hits="0"/>\n'
+        '            <line number="4" hits="0"/>\n'
+        '          </lines>\n'
+        '        </class>\n'
+        '      </classes>\n'
+        '    </package>\n'
+        '  </packages>\n'
+        '</coverage>\n',
+        encoding="utf-8",
+    )
+    cov_proc = _run_cli(["trace-parse", str(coverage), "--format", "json"])
+    assert cov_proc.returncode == 0
+    cov = json.loads(cov_proc.stdout)
+    assert cov["kind"] == "coverage-xml"
+    assert cov["summary"]["line_rate_pct"] == 75.0
+    assert cov["summary"]["branch_rate_pct"] == 50.0
+    assert cov["worst_covered_files"][0]["file"] == "pkg/bad.py"
+    assert cov["worst_covered_files"][0]["missed_lines_sample"] == [2, 3, 4]
+
+    cov_triage = _run_cli(["error-triage", str(coverage), "--format", "json"])
+    assert cov_triage.returncode == 0
+    cov_t = json.loads(cov_triage.stdout)
+    assert cov_t.get("source_kind") == "coverage-xml"
+    assert cov_t["root_causes"][0]["type"] == "LowCoverage"
+
+    pytest_log = tmp_path / "pytest.log"
+    pytest_log.write_text(
+        "2026-12-01T10:00:00 INFO collected 12 items\n"
+        "2026-12-01T10:00:01 WARNING DeprecationWarning: old option in config\n"
+        "2026-12-01T10:00:02 WARNING DeprecationWarning: old option in config\n"
+        "2026-12-01T10:00:03 ERROR connection refused to 127.0.0.1:4173\n"
+        "FAILED tests/test_smoke.py::test_one - AssertionError: expected 1 got 2\n",
+        encoding="utf-8",
+    )
+    log_proc = _run_cli(["trace-parse", str(pytest_log), "--format", "json"])
+    assert log_proc.returncode == 0
+    log_data = json.loads(log_proc.stdout)
+    assert log_data["kind"] == "pytest-log"
+    assert log_data["warning_total"] == 2
+    assert log_data["error_total"] >= 1
+    assert any("DeprecationWarning" in w["message"] for w in log_data["warning_frequency"])
+    assert "tests/test_smoke.py::test_one" in log_data["failed_tests"]
+
+    log_triage = _run_cli(["error-triage", str(pytest_log), "--format", "json"])
+    assert log_triage.returncode == 0
+    log_t = json.loads(log_triage.stdout)
+    assert log_t["source_kind"] == "pytest-log"
+    assert log_t["root_causes"]
+
+
+def test_diff_impact_reexports_and_fixture_injection(tmp_path: Path):
+    repo = tmp_path / "proj"
+    (repo / "src").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    _init_git_repo(repo)
+
+    (repo / "src" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "src" / "db.py").write_text(
+        "class Table:\n    pass\n\n"
+        "def connect():\n    return Table()\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "api.py").write_text(
+        "from db import Table\n",
+        encoding="utf-8",
+    )
+    (repo / "conftest.py").write_text(
+        "import pytest\n"
+        "from src.db import Table\n\n"
+        "@pytest.fixture\n"
+        "def db():\n"
+        "    return Table()\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_db.py").write_text(
+        "from src.api import Table as ApiTable\n\n"
+        "def test_via_fixture(db):\n"
+        "    assert db is not None\n\n"
+        "def test_via_reexport():\n"
+        "    assert ApiTable is not None\n",
+        encoding="utf-8",
+    )
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial db and api", check=True)
+    debugkit.run_git(repo, "tag", "base", check=True)
+
+    (repo / "src" / "db.py").write_text(
+        "class Table:\n    version = 2\n\n"
+        "def connect():\n    return Table()\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "api.py").write_text(
+        "from db import Table\n\n__all__ = ['Table']\n",
+        encoding="utf-8",
+    )
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "fix: change db and api", check=True)
+
+    proc = _run_cli(["diff-impact", "base", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+
+    assert "Table" in data["reexport_map"].get("src/api.py", []), data["reexport_map"]
+    fixture_names = [f["fixture"] for f in data["fixture_impacts"]]
+    assert "db" in fixture_names, data["fixture_impacts"]
+    db_fixture = next(f for f in data["fixture_impacts"] if f["fixture"] == "db")
+    assert "Table" in db_fixture["matched_symbols"], db_fixture
+    assert "src/db.py" in db_fixture["matched_changed_files"], db_fixture
+
+    by_file = {imp["test_file"]: imp for imp in data["impacted_tests"]}
+    via = by_file["tests/test_db.py"]
+    assert "db" in via["via_fixtures"], via
+    assert "test_via_fixture" in via["matched_test_functions"], via
+    assert "src/api.py" in via["matched_changed_files"], via
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -389,6 +552,9 @@ def _run_standalone() -> int:
         test_trace_parse_all_three_formats_and_errors,
         test_error_triage_grouping_and_slowest,
         test_diff_impact_maps_changed_symbols_to_tests,
+        test_ast_summary_alias_tracking,
+        test_trace_parse_coverage_xml_and_pytest_log,
+        test_diff_impact_reexports_and_fixture_injection,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
