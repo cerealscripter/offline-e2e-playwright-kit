@@ -939,7 +939,7 @@ def _longest_import_chains(graph: dict[str, list[str]], limit: int = 10) -> list
     return chains[:limit]
 
 
-def analyze_imports(target: Path) -> dict[str, Any]:
+def analyze_imports(target: Path, layers: list[str] | None = None) -> dict[str, Any]:
     root, py_files, warnings = iter_python_files(target)
     errors: list[dict[str, str]] = []
 
@@ -1074,6 +1074,26 @@ def analyze_imports(target: Path) -> dict[str, Any]:
     graph_dict = {k: sorted(v) for k, v in sorted(local_graph.items())}
     cycles = _find_cycles_tarjan_and_simple(graph_dict)
     longest_chains = _longest_import_chains(graph_dict)
+    layer_violations: list[dict[str, Any]] = []
+    if layers:
+        def layer_idx(module: str) -> int:
+            hits = [
+                i for i, prefix in enumerate(layers)
+                if module == prefix or module.startswith(prefix + ".")
+            ]
+            return min(hits) if hits else len(layers)
+
+        for src, deps in graph_dict.items():
+            for dst in deps:
+                sidx, didx = layer_idx(src), layer_idx(dst)
+                if sidx > didx:
+                    layer_violations.append({
+                        "from": src,
+                        "to": dst,
+                        "from_layer": layers[sidx] if sidx < len(layers) else "<unassigned>",
+                        "to_layer": layers[didx] if didx < len(layers) else "<unassigned>",
+                    })
+        layer_violations.sort(key=lambda v: (v["from"], v["to"]))
 
     return {
         "command": "imports",
@@ -1083,6 +1103,8 @@ def analyze_imports(target: Path) -> dict[str, Any]:
         "cycles": cycles,
         "longest_chains": longest_chains,
         "max_chain_depth": max((len(c) for c in longest_chains), default=0),
+        "layers": layers or [],
+        "layer_violations": layer_violations,
         "stdlib": sorted(stdlib_used),
         "external": sorted(external_used),
         "files": per_file,
@@ -1113,6 +1135,11 @@ def format_imports(data: dict[str, Any]) -> str:
         lines.append("Longest import chains:")
         for chain in data["longest_chains"][:5]:
             lines.append("  " + " -> ".join(chain))
+    if data.get("layers"):
+        lines.append(f"Declared layers (high to low): {data['layers']}")
+        lines.append(f"Layer violations: {len(data['layer_violations'])}")
+        for v in data["layer_violations"][:15]:
+            lines.append(f"  ! {v['from']} [{v['from_layer']}] -> {v['to']} [{v['to_layer']}]")
     lines.append("Local edges:")
     any_edge = False
     for mod, deps in data["local_graph"].items():
@@ -1416,6 +1443,7 @@ def analyze_git_forensics(
     stale_days: int = 90,
     trend_window: int = 10,
     overlap: bool = False,
+    exit_risk: bool = False,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
@@ -1496,8 +1524,10 @@ def analyze_git_forensics(
                 "added": 0,
                 "deleted": 0,
                 "files": set(),
+                "subjects": [],
             })
             a_rec["commits"] += 1
+            a_rec["subjects"].append(subject)
 
             issues = _score_commit_message(subject)
             if issues:
@@ -1527,9 +1557,11 @@ def analyze_git_forensics(
                 "last_touch": cur_commit["date"],
                 "authors": set(),
                 "author_commits": Counter(),
+                "last_author_commit": {},
             })
             f_rec["commits"] += 1
             f_rec["author_commits"][cur_commit["author"]] += 1
+            f_rec["last_author_commit"][cur_commit["author"]] = commit_count - 1
             f_rec["added"] += added
             f_rec["deleted"] += deleted
             f_rec["total_churn"] += added + deleted
@@ -1741,6 +1773,31 @@ def analyze_git_forensics(
         result["author_overlap"] = overlap_rows[:top]
         result["handoff_hotspots"] = [o for o in overlap_rows if o["handoff"]][:top]
 
+    if exit_risk and not result.get("empty_repo"):
+        risks: list[dict[str, Any]] = []
+        for author, rec in sorted(author_stats.items()):
+            recent = rec["subjects"][-3:]
+            if recent and all(
+                re.match(r"^(revert|fixup!|squash!)", s.strip(), flags=re.IGNORECASE) for s in recent
+            ):
+                risks.append({
+                    "author": author,
+                    "kind": "revert-or-fixup-streak",
+                    "detail": f"last {len(recent)} commits are reverts/fixups: {recent}",
+                })
+        cutoff = max(0, commit_count - max(1, trend_window * 2))
+        for hot in hot_files[:5]:
+            f_rec = file_stats.get(hot["file"], {})
+            for author, last_idx in f_rec.get("last_author_commit", {}).items():
+                if last_idx < cutoff and author_stats[author]["commits"] >= 2:
+                    risks.append({
+                        "author": author,
+                        "kind": "stopped-contributing-to-hot-file",
+                        "detail": f"{author} last touched {hot['file']} at commit index {last_idx}",
+                    })
+        risks.sort(key=lambda r: (r["kind"], r["author"]))
+        result["author_exit_risks"] = risks[:top]
+
     return result
 
 
@@ -1808,6 +1865,10 @@ def format_git_forensics(data: dict[str, Any]) -> str:
                 + (" [HANDOFF]" if o["handoff"] else "")
             )
         lines.append(f"Handoff hotspots: {len(data.get('handoff_hotspots', []))}")
+    if data.get("author_exit_risks") is not None:
+        lines.append("Author exit-risk signals:")
+        for r in data["author_exit_risks"][:10]:
+            lines.append(f"  - {r['author']} [{r['kind']}]: {r['detail']}")
     return "\n".join(lines)
 
 
@@ -1974,6 +2035,23 @@ def _parse_junit_xml_dict(file_path: Path) -> dict[str, Any]:
         raise ValueError(f"Empty XML file: {file_path}")
     root = ET.fromstring(raw)
     suites = list(root.iter("testsuite"))
+    suite_times: list[dict[str, Any]] = []
+    for suite in suites:
+        try:
+            stime = float(suite.attrib.get("time", 0) or 0)
+        except ValueError:
+            stime = 0.0
+        suite_times.append({"name": suite.attrib.get("name", ""), "time": stime})
+    suite_outliers: list[dict[str, Any]] = []
+    if len(suite_times) >= 3:
+        vals = [s["time"] for s in suite_times]
+        mean = sum(vals) / len(vals)
+        sd = math.sqrt(sum((v - mean) ** 2 for v in vals) / len(vals))
+        if sd > 0:
+            suite_outliers = sorted(
+                (s for s in suite_times if s["time"] > mean + 2 * sd),
+                key=lambda s: -s["time"],
+            )
     cases: list[dict[str, Any]] = []
     status_counts: Counter[str] = Counter()
 
@@ -2020,6 +2098,7 @@ def _parse_junit_xml_dict(file_path: Path) -> dict[str, Any]:
         "kind": "junit-xml",
         "file": str(file_path),
         "suite_count": len(suites),
+        "suite_outliers": suite_outliers,
         "totals": {
             "total": len(cases),
             "passed": status_counts["passed"],
@@ -2470,6 +2549,10 @@ def format_trace_parse(data: dict[str, Any]) -> str:
         )
         for c in data["slowest"][:5]:
             lines.append(f"  slow: {c['time']}s {c['classname']}::{c['name']} [{c['status']}]")
+        if data.get("suite_outliers"):
+            lines.append("Suite time outliers (> mean + 2 stdev):")
+            for s in data["suite_outliers"][:10]:
+                lines.append(f"  - {s['name']}: {s['time']}s")
         if data.get("profile"):
             lines.append("Action profile (top slowest):")
             for p in data["profile"][:10]:
@@ -3801,6 +3884,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_imp = sub.add_parser("imports", parents=[sub_common], help="Build local import graph, detect cycles, classify stdlib vs external.")
     p_imp.add_argument("path", help="Python file or directory to scan.")
+    p_imp.add_argument("--layers", default=None, help="Comma-separated package prefixes, high level first.")
 
     p_dead = sub.add_parser("deadcode", parents=[sub_common], help="Find defined-but-unreferenced top-level functions/classes (heuristic).")
     p_dead.add_argument("path", help="Python file or directory to scan.")
@@ -3813,6 +3897,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_git.add_argument("--stale-days", type=int, default=90, help="Stale-file age threshold (default: 90).")
     p_git.add_argument("--trend-window", type=int, default=10, help="Commits per trend window (default: 10).")
     p_git.add_argument("--overlap", action="store_true", help="Report multi-author files and handoff hotspots.")
+    p_git.add_argument("--exit-risk", action="store_true", help="Report author exit-risk signals (revert streaks, stalled hot files).")
 
     p_bis = sub.add_parser("bisect-plan", parents=[sub_common], help="Print a safe git bisect runbook with Python test templates.")
     p_bis.add_argument("good", help="Known-good revision.")
@@ -3902,7 +3987,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "imports":
             target = Path(args.path)
-            payload = analyze_imports(target)
+            layers = [p.strip() for p in args.layers.split(",") if p.strip()] if args.layers else None
+            payload = analyze_imports(target, layers=layers)
             _emit_result(args, payload, format_imports, Path(args.repo) if args.repo else target)
             return 0
 
@@ -3922,6 +4008,7 @@ def main(argv: list[str] | None = None) -> int:
                 stale_days=args.stale_days,
                 trend_window=args.trend_window,
                 overlap=args.overlap,
+                exit_risk=args.exit_risk,
             )
             _emit_result(args, payload, format_git_forensics, repo)
             return 0

@@ -1114,6 +1114,71 @@ def test_error_triage_coverage_hints(tmp_path: Path):
     assert "Coverage-correlation hints" in txt.stdout
 
 
+def test_git_forensics_author_exit_risk(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    f = repo / "hot.py"
+    f.write_text("x = 0\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    debugkit.run_git(repo, "config", "user.name", "Second Author", check=True)
+    for i in range(3):
+        f.write_text(f"x = {i + 1}\n", encoding="utf-8")
+        debugkit.run_git(repo, "add", ".", check=True)
+        debugkit.run_git(repo, "commit", "-m", f"fixup! tweak {i}", check=True)
+
+    proc = _run_cli(["git-forensics", "--exit-risk", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    risks = json.loads(proc.stdout)["author_exit_risks"]
+    assert any(r["author"] == "Second Author" and r["kind"] == "revert-or-fixup-streak" for r in risks), risks
+    txt = _run_cli(["git-forensics", "--exit-risk", "--repo", str(repo)])
+    assert "Author exit-risk signals" in txt.stdout
+
+
+def test_imports_layer_violations(tmp_path: Path):
+    pkg = tmp_path / "app"
+    (pkg / "api").mkdir(parents=True)
+    (pkg / "infra").mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    for sub in ("api", "infra"):
+        (pkg / sub / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "api" / "routes.py").write_text("from app.infra import db\n", encoding="utf-8")
+    (pkg / "infra" / "db.py").write_text("from app.api import routes\n", encoding="utf-8")
+    proc = _run_cli([
+        "imports", str(pkg), "--layers", "app.api,app.infra", "--format", "json",
+    ])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["layers"] == ["app.api", "app.infra"]
+    violations = data["layer_violations"]
+    assert any(v["from"] == "app.infra.db" and v["to"] == "app.api.routes" for v in violations), violations
+    assert not any(v["from"] == "app.api.routes" for v in violations), violations
+    txt = _run_cli(["imports", str(pkg), "--layers", "app.api,app.infra"])
+    assert "Layer violations: 1" in txt.stdout
+
+
+def test_trace_parse_junit_suite_time_outliers(tmp_path: Path):
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        '<testsuites>'
+        '<testsuite name="fast1" tests="1" time="0.1" />'
+        '<testsuite name="fast2" tests="1" time="0.1" />'
+        '<testsuite name="fast3" tests="1" time="0.1" />'
+        '<testsuite name="fast4" tests="1" time="0.1" />'
+        '<testsuite name="fast5" tests="1" time="0.1" />'
+        '<testsuite name="slow" tests="1" time="99.0" />'
+        '</testsuites>',
+        encoding="utf-8",
+    )
+    proc = _run_cli(["trace-parse", str(junit), "--format", "json"])
+    assert proc.returncode == 0
+    outliers = json.loads(proc.stdout)["suite_outliers"]
+    assert [o["name"] for o in outliers] == ["slow"], outliers
+    txt = _run_cli(["trace-parse", str(junit)])
+    assert "Suite time outliers" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1174,6 +1239,9 @@ def _run_standalone() -> int:
         test_trace_parse_profile_option,
         test_env_diag_offline_posture,
         test_error_triage_coverage_hints,
+        test_git_forensics_author_exit_risk,
+        test_imports_layer_violations,
+        test_trace_parse_junit_suite_time_outliers,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
