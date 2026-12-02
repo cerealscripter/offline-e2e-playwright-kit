@@ -863,6 +863,7 @@ def summarize_reports(report_dir: Path, *, strict_optional: bool = False) -> dic
         "drift": report_dir / "cola-drift.json",
         "manifest": report_dir / "cola-manifest-snapshot.json",
         "modules": report_dir / "cola-modules.json",
+        "emitted": report_dir / "cola-emitted-snapshot.json",
     }
     result: dict[str, object] = {}
     ok = True
@@ -938,6 +939,25 @@ def summarize_reports(report_dir: Path, *, strict_optional: bool = False) -> dic
         "detail": f"{len(modules) if isinstance(modules, list) else '?'} modules, digest {'ok' if modules_digest_ok else 'missing/stale'}",
         "strict": strict_optional,
     }
+
+    emitted = load("emitted")
+    if emitted is None:
+        emitted_ok = True
+        emitted_detail = "not generated (informational)"
+    else:
+        emitted_digest_ok = digest_matches("emitted") if isinstance(emitted, list) else False
+        emitted_ok = isinstance(emitted, list) and bool(emitted) and emitted_digest_ok
+        emitted_detail = (
+            f"{len(emitted)} tools, digest {'ok' if emitted_digest_ok else 'missing/stale'}"
+        )
+    result["emitted"] = {
+        "ok": emitted_ok,
+        "detail": emitted_detail,
+        "strict": strict_optional,
+    }
+    if strict_optional:
+        ok = ok and emitted_ok
+
     if strict_optional:
         ok = ok and modules_ok
 

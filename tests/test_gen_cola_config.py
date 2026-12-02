@@ -439,6 +439,11 @@ def test_python_path_absolute_venv(tmp_path: Path) -> None:
 def _prepare_reports(directory: Path) -> None:
     subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--emit-manifest", str(directory / "cola-emitted-snapshot.json")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
          "--bootstrap-reports", str(directory)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
@@ -456,6 +461,7 @@ def test_summary_artifact_included_in_checksum_manifest(tmp_path: Path) -> None:
     lines = (tmp_path / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
     digests = {name: digest for digest, name in (line.split("  ", 1) for line in lines)}
     assert set(digests) == {
+        "cola-emitted-snapshot.json",
         "cola-manifest-snapshot.json",
         "cola-verify.json",
         "cola-prompts.json",
@@ -531,7 +537,7 @@ def test_bootstrap_portable_token_summary_passes(tmp_path: Path) -> None:
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
     assert summary.returncode == 0
-    assert summary.stdout.count("PASS") == 5
+    assert summary.stdout.count("PASS") == 6
     assert "FAIL" not in summary.stdout
 
 
@@ -574,7 +580,7 @@ def test_bootstrap_custom_output_then_report_summary(tmp_path: Path) -> None:
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
     assert summary.returncode == 0
-    assert summary.stdout.count("PASS") == 5
+    assert summary.stdout.count("PASS") == 6
 
 
 def test_bootstrap_reports_custom_output_config(tmp_path: Path) -> None:
@@ -612,7 +618,47 @@ def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
          "--report-summary", "--report-dir", str(report_dir)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
-    assert summary.stdout.count("PASS") == 5
+    assert summary.stdout.count("PASS") == 6
+
+
+def test_strict_fails_on_tampered_emitted_snapshot_digest(tmp_path: Path) -> None:
+    gen = [sys.executable, str(TOOLS_DIR / "gen_cola_config.py")]
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [*gen, "--emit-manifest", str(report_dir / "cola-emitted-snapshot.json")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    subprocess.run(
+        [*gen, "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    emitted = report_dir / "cola-emitted-snapshot.json"
+    emitted.write_text(emitted.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    proc = subprocess.run(
+        [*gen, "--report-summary", "--summary-strict", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "emitted  FAIL" in proc.stdout
+
+
+def test_strict_full_chain_six_checks_pass(tmp_path: Path) -> None:
+    gen = [sys.executable, str(TOOLS_DIR / "gen_cola_config.py")]
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [*gen, "--emit-manifest", str(report_dir / "cola-emitted-snapshot.json")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    subprocess.run(
+        [*gen, "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    proc = subprocess.run(
+        [*gen, "--report-summary", "--summary-strict", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.stdout.count("PASS") == 6
+    assert "FAIL" not in proc.stdout
 
 
 def test_full_chain_strict_fails_on_tampered_modules_digest(tmp_path: Path) -> None:
@@ -654,7 +700,7 @@ def test_full_chain_emits_manifest_snapshot(tmp_path: Path) -> None:
         [*gen, "--report-summary", "--summary-strict", "--report-dir", str(report_dir)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
-    assert proc.stdout.count("PASS") == 5
+    assert proc.stdout.count("PASS") == 6
 
 
 def test_docs_ci_chains_use_summary_strict() -> None:
@@ -685,7 +731,7 @@ def test_live_chain_summary_strict_on_fresh_bootstrap(tmp_path: Path) -> None:
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
     assert proc.returncode == 0
-    assert proc.stdout.count("PASS") == 5
+    assert proc.stdout.count("PASS") == 6
     assert "FAIL" not in proc.stdout
 
 
@@ -736,7 +782,7 @@ def test_report_summary_strict_passes_on_fresh_bootstrap(tmp_path: Path) -> None
          "--report-summary", "--summary-strict", "--report-dir", str(tmp_path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
-    assert proc.stdout.count("PASS") == 5
+    assert proc.stdout.count("PASS") == 6
     assert "FAIL" not in proc.stdout
 
 
@@ -822,7 +868,7 @@ def test_report_summary_passes_after_bootstrap_on_empty_dir(tmp_path: Path) -> N
          "--report-summary", "--report-dir", str(report_dir)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
-    assert proc.stdout.count("PASS") == 5
+    assert proc.stdout.count("PASS") == 6
     assert "FAIL" not in proc.stdout
     assert "48 tools, 165 keys" in proc.stdout
 
@@ -837,7 +883,7 @@ def test_report_summary_json_out_artifact(tmp_path: Path) -> None:
     )
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["ok"] is True
-    assert set(payload["checks"]) == {"verify", "prompts", "drift", "manifest", "modules"}
+    assert set(payload["checks"]) == {"verify", "prompts", "drift", "manifest", "modules", "emitted"}
     assert all(check["ok"] for check in payload["checks"].values())
 
 
@@ -875,7 +921,7 @@ def test_report_summary_all_ok(tmp_path: Path) -> None:
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     )
     out = proc.stdout
-    assert out.count("PASS") == 5
+    assert out.count("PASS") == 6
     assert "48 tools, 165 keys" in out
     assert "0 violations" in out
     assert "0 drift entries" in out
@@ -896,7 +942,7 @@ def test_report_summary_detects_failed_report(tmp_path: Path) -> None:
     assert proc.returncode != 0
     assert "FAIL" in proc.stdout
     assert "1 violations" in proc.stdout
-    assert proc.stdout.count("PASS") == 4
+    assert proc.stdout.count("PASS") == 5
 
 
 def test_emit_manifest_deterministic_ordering(tmp_path: Path) -> None:
@@ -1782,5 +1828,6 @@ def _run_standalone() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(_run_standalone())
+
 
 
