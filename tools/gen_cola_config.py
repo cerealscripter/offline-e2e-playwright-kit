@@ -981,6 +981,11 @@ def get_installed_include_paths(global_config_file: Path | None = None) -> list[
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
+def _normalize_include_path(value: str) -> str:
+    """Compare Windows/POSIX include.path spellings without editing stored values."""
+    return value.strip().replace("\\", "/")
+
+
 def install_include_path(
     cfg_path: Path,
     *,
@@ -989,7 +994,7 @@ def install_include_path(
 ) -> dict[str, object]:
     target = cfg_path.resolve().as_posix()
     existing = get_installed_include_paths(global_config_file)
-    already = target in existing
+    already = target in {_normalize_include_path(p) for p in existing}
     planned = [*_git_scope_args(global_config_file), "--add", "include.path", target]
     if already:
         action = "already_installed"
@@ -998,7 +1003,14 @@ def install_include_path(
     else:
         if global_config_file is not None:
             global_config_file.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(planned, capture_output=True, text=True, encoding="utf-8", check=True)
+        subprocess.run(
+            planned,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
         action = "installed"
     return {
         "action": action,
@@ -1017,22 +1029,37 @@ def uninstall_include_path(
 ) -> dict[str, object]:
     target = cfg_path.resolve().as_posix()
     existing = get_installed_include_paths(global_config_file)
-    present = target in existing
-    pattern = f"^{re.escape(target)}$"
-    planned = [*_git_scope_args(global_config_file), "--unset-all", "include.path", pattern]
+    matching = [p for p in existing if _normalize_include_path(p) == target]
+    present = bool(matching)
+    command_lists: list[list[str]] = []
+    if present:
+        for actual in matching:
+            pattern = f"^{re.escape(actual)}$"
+            command_lists.append(
+                [*_git_scope_args(global_config_file), "--unset-all", "include.path", pattern]
+            )
     if not present:
         action = "not_installed"
     elif not apply:
         action = "dry_run_would_uninstall"
     else:
-        subprocess.run(planned, capture_output=True, text=True, encoding="utf-8", check=True)
+        for cmd_list in command_lists:
+            subprocess.run(
+                cmd_list,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=True,
+            )
         action = "uninstalled"
     return {
         "action": action,
         "apply": apply,
         "path": target,
         "was_present": present,
-        "command": " ".join(planned),
+        "matched_values": matching,
+        "command": " ; ".join(" ".join(c) for c in command_lists),
     }
 
 

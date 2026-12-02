@@ -402,6 +402,28 @@ def test_install_and_uninstall_dry_run_and_apply(tmp_path: Path) -> None:
     assert res_un_again["action"] == "not_installed"
 
 
+def test_install_handles_backslash_stored_paths(tmp_path: Path) -> None:
+    fake_global = tmp_path / "global.gitconfig"
+    target_cfg = tmp_path / "cola-tools.gitconfig"
+    target_posix = target_cfg.resolve().as_posix()
+    target_windows = target_posix.replace("/", "\\")
+
+    # Simulate an older install that stored backslashes (git config needs them escaped on disk)
+    fixture_value = target_windows.replace("\\", "\\\\")
+    fake_global.write_text(f'[include]\n\tpath = {fixture_value}\n', encoding="utf-8")
+    assert gcg.get_installed_include_paths(fake_global) == [target_windows]
+
+    res = gcg.install_include_path(target_cfg, apply=True, global_config_file=fake_global)
+    assert res["action"] == "already_installed"
+    assert gcg.get_installed_include_paths(fake_global) == [target_windows]
+
+    # Uninstall must match and remove the backslash spelling
+    un = gcg.uninstall_include_path(target_cfg, apply=True, global_config_file=fake_global)
+    assert un["action"] == "uninstalled"
+    assert un["matched_values"] == [target_windows]
+    assert gcg.get_installed_include_paths(fake_global) == []
+
+
 def test_strict_mode_detects_missing_subcommands(tmp_path: Path) -> None:
     # Real repo config must pass --verify-only --strict
     ok_proc = subprocess.run(
