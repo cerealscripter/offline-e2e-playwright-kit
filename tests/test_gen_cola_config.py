@@ -837,12 +837,40 @@ def test_docs_ci_chains_use_summary_strict() -> None:
         line for line in lines
         if line.startswith("py -3 ") and "if ($LASTEXITCODE" in line and "--report-summary" in line
     )
-    assert "--summary-strict" in ps_chain
+    assert "--require-all" in ps_chain
     bash_chain = next(
         line for line in lines
         if line.startswith("python3 /workspace/") and "--bootstrap-reports" in line
     )
-    assert "--summary-strict" in bash_chain
+    assert "--require-all" in bash_chain
+
+
+def test_docs_summary_strict_flexible_alternative_documented() -> None:
+    doc = (ROOT / "docs" / "GIT-COLA-AUTO.md").read_text(encoding="utf-8")
+    assert "--summary-strict" in doc
+    assert "--allow-missing-snapshot" in doc
+    assert "--allow-missing-modules" in doc
+    assert "ignores those opt-outs" in doc
+
+
+def test_live_full_chain_require_all_passes(tmp_path: Path) -> None:
+    gen = [sys.executable, str(TOOLS_DIR / "gen_cola_config.py")]
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [*gen, "--emit-manifest", str(report_dir / "cola-emitted-snapshot.json")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    subprocess.run(
+        [*gen, "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    proc = subprocess.run(
+        [*gen, "--report-summary", "--require-all", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.returncode == 0
+    assert proc.stdout.count("PASS") == 6
+    assert "FAIL" not in proc.stdout
 
 
 def test_live_chain_summary_strict_on_fresh_bootstrap(tmp_path: Path) -> None:
