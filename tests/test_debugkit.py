@@ -1179,6 +1179,70 @@ def test_trace_parse_junit_suite_time_outliers(tmp_path: Path):
     assert "Suite time outliers" in txt.stdout
 
 
+def test_complexity_churn_hotspots(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    hot = repo / "hot.py"
+    hot.write_text("def big(x):\n    if x:\n        return 1\n    return 0\n", encoding="utf-8")
+    (repo / "cold.py").write_text("def small():\n    return 2\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    for i in range(2):
+        hot.write_text(f"def big(x):\n    if x:\n        return {i}\n    return 0\n", encoding="utf-8")
+        debugkit.run_git(repo, "add", ".", check=True)
+        debugkit.run_git(repo, "commit", "-m", f"fix: hot edit {i}", check=True)
+    proc = _run_cli(["complexity", str(repo), "--churn", "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["churn_hotspots"], data
+    top = data["churn_hotspots"][0]
+    assert top["file"] == "hot.py"
+    assert top["churn_commits"] == 3
+    assert top["churn_weighted_score"] == top["total_complexity"] * 4
+    txt = _run_cli(["complexity", str(repo), "--churn"])
+    assert "Churn-weighted hotspots" in txt.stdout
+
+
+def test_deadcode_dynamic_reference_hints(tmp_path: Path):
+    (tmp_path / "dyn.py").write_text(
+        "def maybe_dynamic():\n    return 1\n\n"
+        "def caller(obj, name):\n    return getattr(obj, name)\n\n"
+        "def globals_user():\n    return globals()\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["deadcode", str(tmp_path), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["dynamic_ref_sites"] >= 2
+    assert any(h["name"] == "maybe_dynamic" for h in data["possibly_dynamic"]), data
+    txt = _run_cli(["deadcode", str(tmp_path)])
+    assert "Possibly dynamic references" in txt.stdout
+
+
+def test_trace_parse_allow_hosts_verdict(tmp_path: Path):
+    zip_path = tmp_path / "trace.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr(
+            "0-trace.network",
+            json.dumps({
+                "type": "resource-snapshot",
+                "snapshot": {"request": {"url": "https://cdn.example.invalid/app.js"}},
+            }) + "\n",
+        )
+    fail = _run_cli([
+        "trace-parse", str(zip_path), "--allow-hosts", "allowed.example.invalid", "--format", "json",
+    ])
+    assert fail.returncode == 0
+    verdict = json.loads(fail.stdout)["host_verdict"]
+    assert verdict["status"] == "FAIL"
+    assert "cdn.example.invalid" in verdict["violations"]
+    txt = _run_cli([
+        "trace-parse", str(zip_path), "--allow-hosts", "cdn.example.invalid",
+    ])
+    assert "[PASS]" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1242,6 +1306,9 @@ def _run_standalone() -> int:
         test_git_forensics_author_exit_risk,
         test_imports_layer_violations,
         test_trace_parse_junit_suite_time_outliers,
+        test_complexity_churn_hotspots,
+        test_deadcode_dynamic_reference_hints,
+        test_trace_parse_allow_hosts_verdict,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

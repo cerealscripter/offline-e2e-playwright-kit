@@ -732,7 +732,7 @@ def _collect_functions_recursive(
             _collect_functions_recursive(child, prefix, rel_file, out)
 
 
-def analyze_complexity(target: Path, threshold: int = 10, top: int = 25) -> dict[str, Any]:
+def analyze_complexity(target: Path, threshold: int = 10, top: int = 25, churn: bool = False) -> dict[str, Any]:
     root, py_files, warnings = iter_python_files(target)
     entries: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
@@ -770,6 +770,21 @@ def analyze_complexity(target: Path, threshold: int = 10, top: int = 25) -> dict
         file_agg.values(),
         key=lambda r: (-r["total_complexity"], -r["above_threshold"], r["file"]),
     )
+    churn_hotspots: list[dict[str, Any]] = []
+    if churn:
+        git_root = resolve_git_root(target)
+        for row in file_rows:
+            commits = 0
+            if git_root is not None and git_has_head(git_root):
+                cp = run_git(git_root, "rev-list", "--count", "HEAD", "--", row["file"])
+                if cp.returncode == 0 and cp.stdout.strip().isdigit():
+                    commits = int(cp.stdout.strip())
+            row["churn_commits"] = commits
+            row["churn_weighted_score"] = row["total_complexity"] * (1 + commits)
+        churn_hotspots = sorted(
+            file_rows,
+            key=lambda r: (-r["churn_weighted_score"], -r["total_complexity"], r["file"]),
+        )
 
     return {
         "command": "complexity",
@@ -785,6 +800,7 @@ def analyze_complexity(target: Path, threshold: int = 10, top: int = 25) -> dict
         },
         "ranked": entries[:top] if top > 0 else entries,
         "file_hotspots": file_rows[: max(1, min(top, 15))] if top > 0 else file_rows,
+        "churn_hotspots": churn_hotspots[: max(1, min(top, 15))] if churn else [],
         "all_count": len(entries),
         "errors": errors,
         "warnings": warnings,
@@ -818,6 +834,13 @@ def format_complexity(data: dict[str, Any]) -> str:
                 f"  - {fh['file']}: total={fh['total_complexity']} "
                 f"fns={fh['functions']} max={fh['max_complexity']} "
                 f"nest={fh['max_nesting']} high={fh['above_threshold']}"
+            )
+    if data.get("churn_hotspots"):
+        lines.append("Churn-weighted hotspots (complexity x commits):")
+        for fh in data["churn_hotspots"][:10]:
+            lines.append(
+                f"  - {fh['file']}: weighted={fh['churn_weighted_score']} "
+                f"complexity={fh['total_complexity']} commits={fh['churn_commits']}"
             )
     if data["errors"]:
         lines.append("Parse errors:")
@@ -1233,6 +1256,7 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
     definitions: list[dict[str, Any]] = []
     referenced_names: set[str] = set()
     exports: set[str] = set()
+    dynamic_ref_sites = 0
 
     for fpath in py_files:
         parsed = parse_python_file(fpath, root)
@@ -1294,6 +1318,12 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
                 and isinstance(node.args[1].value, str)
             ):
                 referenced_names.add(node.args[1].value)
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in ("getattr", "setattr", "globals")
+            ):
+                dynamic_ref_sites += 1
 
     exports.update(_collect_console_entrypoint_symbols(root))
 
@@ -1348,6 +1378,7 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
     unused_class_attrs.sort(key=lambda c: (c["file"], c["line"], c["class"], c["attribute"]))
 
     unreferenced: list[dict[str, Any]] = []
+    dynamic_hints: list[dict[str, Any]] = []
     exempt_skipped = 0
     for d in definitions:
         if d["exempt"]:
@@ -1360,6 +1391,13 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
                 "kind": d["kind"],
                 "line": d["line"],
             })
+            if dynamic_ref_sites:
+                dynamic_hints.append({
+                    "file": d["file"],
+                    "name": d["name"],
+                    "line": d["line"],
+                    "reason": f"{dynamic_ref_sites} dynamic getattr/setattr/globals call site(s) in scanned tree",
+                })
 
     unreferenced.sort(key=lambda u: (u["file"], u["line"], u["name"]))
     limitations = [
@@ -1377,6 +1415,8 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
         "unreferenced_count": len(unreferenced),
         "unreferenced": unreferenced,
         "unused_class_attrs": unused_class_attrs,
+        "dynamic_ref_sites": dynamic_ref_sites,
+        "possibly_dynamic": dynamic_hints,
         "limitations": limitations,
         "errors": errors,
         "warnings": warnings,
@@ -1402,6 +1442,10 @@ def format_deadcode(data: dict[str, Any]) -> str:
         lines.append("Unused class attributes (heuristic):")
         for a in data["unused_class_attrs"]:
             lines.append(f"  - {a['file']}:{a['line']} {a['class']}.{a['attribute']}")
+    if data.get("possibly_dynamic"):
+        lines.append("Possibly dynamic references (getattr/setattr/globals present):")
+        for h in data["possibly_dynamic"][:10]:
+            lines.append(f"  ? {h['file']}:{h['line']} {h['name']} — {h['reason']}")
     lines.append("Heuristic limits:")
     for lim in data["limitations"]:
         lines.append(f"  * {lim}")
@@ -2452,7 +2496,12 @@ def _action_profile(data: dict[str, Any], top: int) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda r: (-r["seconds"], r["action"]))[:top]
 
 
-def analyze_trace_parse(file_path: Path, kind: str = "auto", profile: int = 10) -> dict[str, Any]:
+def analyze_trace_parse(
+    file_path: Path,
+    kind: str = "auto",
+    profile: int = 10,
+    allow_hosts: list[str] | None = None,
+) -> dict[str, Any]:
     if not file_path.exists():
         raise FileNotFoundError(f"Trace file does not exist: {file_path}")
     if file_path.is_dir():
@@ -2497,6 +2546,14 @@ def analyze_trace_parse(file_path: Path, kind: str = "auto", profile: int = 10) 
     if chosen == "playwright-zip":
         data = _parse_playwright_zip(file_path)
         data["profile"] = _action_profile(data, profile)
+        if allow_hosts is not None:
+            allowed = {h.strip().lower() for h in allow_hosts if h.strip()}
+            violations = sorted(set(data.get("non_loopback_hosts", [])) - allowed)
+            data["host_verdict"] = {
+                "status": "PASS" if not violations else "FAIL",
+                "allowed_hosts": sorted(allowed),
+                "violations": violations,
+            }
         return data
     if chosen == "coverage-xml":
         return _parse_coverage_xml_dict(file_path)
@@ -2600,6 +2657,12 @@ def format_trace_parse(data: dict[str, Any]) -> str:
             f"Network URLs: {data.get('network_url_count', 0)} | "
             f"Non-loopback hosts: {', '.join(data.get('non_loopback_hosts', [])) or 'none'}"
         )
+        if data.get("host_verdict"):
+            hv = data["host_verdict"]
+            lines.append(
+                f"  Host allowlist: [{hv['status']}] allowed={hv['allowed_hosts']} "
+                f"violations={hv['violations']}"
+            )
         for err in data["errors"][:10]:
             lines.append(f"  err: {err}")
     return "\n".join(lines)
@@ -3881,6 +3944,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("path", help="Python file or directory to scan.")
     p_cmp.add_argument("--threshold", type=int, default=10, help="Highlight functions at or above score (default: 10).")
     p_cmp.add_argument("--top", type=int, default=25, help="Max ranked functions to include (0=all).")
+    p_cmp.add_argument("--churn", action="store_true", help="Weight file hotspots by local git commit churn.")
 
     p_imp = sub.add_parser("imports", parents=[sub_common], help="Build local import graph, detect cycles, classify stdlib vs external.")
     p_imp.add_argument("path", help="Python file or directory to scan.")
@@ -3920,6 +3984,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
     )
     p_tr.add_argument("--profile", type=int, default=10, help="Top-N slowest actions/tests profile (default: 10).")
+    p_tr.add_argument("--allow-hosts", default=None, help="Comma-separated non-loopback hosts allowed in Playwright traces.")
 
     p_err = sub.add_parser("error-triage", parents=[sub_common], help="Group JUnit XML failures/errors by root cause and rank slowest tests.")
     p_err.add_argument("junit_xml", help="Path to JUnit XML report.")
@@ -3981,7 +4046,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "complexity":
             target = Path(args.path)
-            payload = analyze_complexity(target, threshold=args.threshold, top=args.top)
+            payload = analyze_complexity(target, threshold=args.threshold, top=args.top, churn=args.churn)
             _emit_result(args, payload, format_complexity, Path(args.repo) if args.repo else target)
             return 0
 
@@ -4024,7 +4089,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "trace-parse":
             fpath = Path(args.file)
-            payload = analyze_trace_parse(fpath, kind=args.kind, profile=args.profile)
+            allowed = [h.strip() for h in args.allow_hosts.split(",") if h.strip()] if args.allow_hosts else None
+            payload = analyze_trace_parse(fpath, kind=args.kind, profile=args.profile, allow_hosts=allowed)
             _emit_result(args, payload, format_trace_parse, Path(args.repo) if args.repo else fpath)
             return 0
 
