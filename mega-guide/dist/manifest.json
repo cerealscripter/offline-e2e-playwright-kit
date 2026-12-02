@@ -1,0 +1,64 @@
+{
+  "schema": "mega-e2e-bundle/1.0",
+  "generated_at": "2026-12-02T03:54:15Z",
+  "source_root": "C:\\Users\\zacha\\OneDrive\\Documents\\Default Project\\playwright-offline-e2e\\mega-guide",
+  "file_count": 9,
+  "files": [
+    {
+      "path": "MASTER.md",
+      "sha256": "17e1e2cdb6ca9cb119f99bad0e99a0d11210882ab0f000d7ada9f6ba4f99cccd",
+      "bytes": 16567
+    },
+    {
+      "path": "SETUP.xlsx",
+      "sha256": "036898c1994f7591e389c36ebdeeb2fd6bd732bc9f32a32e42789b9f991c558b",
+      "bytes": 10308
+    },
+    {
+      "path": "tests/test_cdp_snippets.py",
+      "sha256": "ceeb532a4a1971c3bd6146bb92ae2d2196be2edfa2488f3353ff903fb84c81b6",
+      "bytes": 1082
+    },
+    {
+      "path": "tests/test_gitcola_snippets.py",
+      "sha256": "f29ca062695d0cfa0ed71df8411d6d53d28ac7f4fd789dd14086e57811a2d478",
+      "bytes": 1473
+    },
+    {
+      "path": "tests/test_health_snippets.py",
+      "sha256": "d0a1db8d07452cf8a3dab460bd1e960d78c9c7d11aebba67a6b3b60d99433051",
+      "bytes": 1158
+    },
+    {
+      "path": "tests/test_migration_snippets.py",
+      "sha256": "8986aa54bc1e6a0c4dc3603c8e02a4453380aa6163e8b04eef149df0780217e7",
+      "bytes": 1381
+    },
+    {
+      "path": "tests/test_offline_guard_snippets.py",
+      "sha256": "c60520a165dcba17ab4136ac556a30aba35333b2e118420cf8e02ce0c134f5a4",
+      "bytes": 1299
+    },
+    {
+      "path": "tests/test_pipeline_snippets.py",
+      "sha256": "4dc4039d7e1179cb646cfff56b59a6a693a2e181387a457ed771491ca298b189",
+      "bytes": 1043
+    },
+    {
+      "path": "tests/test_xlsx_snippets.py",
+      "sha256": "7c43274efb74f01d2484e3697d0ca055628a3930248722bbdcd00c51e54b00f6",
+      "bytes": 1143
+    }
+  ],
+  "env_recommendations": {
+    "PIP_NO_INDEX": "1",
+    "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1",
+    "PLAYWRIGHT_BROWSERS_PATH": "/opt/pw-browsers",
+    "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH": "/opt/chrome-for-testing/chrome-linux64/chrome",
+    "PW_TEST_HTML_REPORT_OPEN": "never",
+    "TZ": "UTC",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "PYTHONHASHSEED": "0"
+  }
+}
