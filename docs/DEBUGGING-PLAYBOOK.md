@@ -446,12 +446,30 @@ python3 tools/debugkit.py bisect-plan --good GOOD_SHA --bad HEAD
 
 ---
 
+## SCOUT-Derived Pre-Flight Checklist (10 Items)
+
+Derived from [docs/SCOUT-FINDINGS.md](SCOUT-FINDINGS.md) (Sections 2 & 5) so you catch structural, git, and Git Cola gotchas before spending time debugging symptoms:
+
+- [ ] **1. Run AST & import pre-flight before browser tests:** Execute `python3 tools/debugkit.py ast-summary .` and `imports . --cycles-only` before launching Chrome.
+- [ ] **2. Prefer AST `diff-impact` over substring matching:** `tests/test_code_changes.py` uses `stem in test_text`; pair it with `python3 tools/debugkit.py diff-impact --base HEAD~1` to avoid false positives.
+- [ ] **3. Triage JUnit & `pytest.log` structurally:** Use `python3 tools/debugkit.py error-triage artifacts/junit.xml` and `trace-parse` instead of reading truncated stdout/stderr tails.
+- [ ] **4. Inspect `coverage.xml` per changed file:** Confirm modified branches are actually exercised rather than relying on aggregate repo coverage.
+- [ ] **5. Check git churn & blame hotspots early:** Run `python3 tools/debugkit.py git-forensics .` to surface high-churn files and large blobs before guessing.
+- [ ] **6. Watch for dirty-worktree test friction:** `test_git_worktree_clean` fails whenever untracked or modified files exist; keep `artifacts/` ignored or commit/stash changes first.
+- [ ] **7. Align git diff base semantics:** `tools/e2e_audit.py` runs `base..HEAD` two-dot diff, whereas `tests/test_code_changes.py` uses `--diff-filter=ACMRTUXB` with `HEAD` fallback.
+- [ ] **8. Verify `sh` & `DIRNAME` for Git Cola actions:** Git Cola's `cola/cmds.py` invokes `guitool.*.cmd` via `['sh', '-c', cmd]` and injects `DIRNAME` alongside `FILENAME` when `needsfile = true`.
+- [ ] **9. Never hand-edit generated `.gitconfig` packs:** Regenerate via `python3 tools/gen_cola_config.py` so `git config --file ... --list` round-trip quoting verification passes.
+- [ ] **10. Verify wheelhouse & `MASTER.md` scope:** `mega-guide/MASTER.md` currently implements Chapters 1–9 (Ch. 10–50 planned); if adding optional analysis libraries beyond `debugkit.py` stdlib, stage their wheels too.
+
+---
+
 ## Next References
 
 - [README.md](../README.md) — Hub overview, Quick Start, and repo map.
-- [docs/AWESOME-SOURCES.md](AWESOME-SOURCES.md) — 98 curated external tools & specs.
+- [docs/AWESOME-SOURCES.md](AWESOME-SOURCES.md) — 104 curated external tools & specs.
 - [docs/GIT-COLA-AUTOMATION.md](GIT-COLA-AUTOMATION.md) — Launch any of Phases 3, 6, 7, 10, or 11 from Git Cola's `Actions > E2E` menu.
 - [docs/GIT-COLA-AUTO.md](GIT-COLA-AUTO.md) & [tools/gen_cola_config.py](../tools/gen_cola_config.py) — 46 auto-generated `Debug/*` Git Cola actions ([cola-tools.gitconfig](../cola-tools.gitconfig)).
 - [tools/debugkit.py](../tools/debugkit.py) & [tests/test_debugkit.py](../tests/test_debugkit.py) — Pure-stdlib AST, complexity, import, forensics & JUnit triage toolkit.
-- `docs/SCOUT-FINDINGS.md` & `docs/VERIFY-REPORT.md` *(Coming soon — sibling workstream)* — Repo scout findings and independent verification report.
-- [mega-guide/MASTER.md](../mega-guide/MASTER.md) — Full 50-chapter reference and JSON schemas.
+- [docs/SCOUT-FINDINGS.md](SCOUT-FINDINGS.md) — Repo gap audit, 30 citable tools, Git Cola `sh -c`/`DIRNAME` corrections & P0–P2 plan.
+- `docs/VERIFY-REPORT.md` *(Coming soon — staged locally, pending merge)* — Independent verification report.
+- [mega-guide/MASTER.md](../mega-guide/MASTER.md) — Architecture & reference guide (Ch. 1–9 written; Ch. 10–50 planned).

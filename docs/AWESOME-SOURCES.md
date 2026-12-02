@@ -91,6 +91,10 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **pudb** | https://documen.tician.de/pudb/ | Full-screen console visual Python debugger that works over plain SSH with zero GUI. | MIT |
 | **scc (Sloc, Cloc and Code)** | https://github.com/boyter/scc | Single-binary offline LOC, comment, and complexity estimator across unfamiliar repositories. | MIT |
 | **Pydantic** | https://docs.pydantic.dev/ | Static type-checked runtime config validation and JSON Schema export for structured manifests. | MIT |
+| **LibCST** | https://libcst.readthedocs.io/ | Concrete Syntax Tree parser preserving formatting/comments for AST-safe Python refactoring. | MIT |
+| **code2flow** | https://github.com/scottrogowski/code2flow | Generates DOT/JSON call graphs across Python and JavaScript repositories offline. | MIT |
+| **NetworkX** | https://networkx.org/documentation/stable/ | Pure-Python graph engine for analyzing call graphs, import DAGs, and change blast radius. | BSD-3-Clause |
+| **pyflakes** | https://github.com/PyCQA/pyflakes | Minimalist pure-wheel AST checker catching undefined names and unused imports rapidly. | MIT |
 
 ---
 
@@ -151,6 +155,7 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Beautiful Soup 4 + lxml** | https://www.crummy.com/software/BeautifulSoup/bs4/doc/ | Offline HTML/DOM inspection utilities included in `requirements.txt` for static page parsing. | MIT |
 | **Hypothesis** | https://hypothesis.readthedocs.io/ | Property-based testing for pytest that deterministically shrinks failing input edge cases offline. | MPL-2.0 |
 | **pytest-benchmark** | https://pytest-benchmark.readthedocs.io/ | Micro-benchmark plugin for tracking timing regressions across offline commits with JSON export. | BSD-2-Clause |
+| **diff-cover** | https://diff-cover.readthedocs.io/ | Inspects `coverage.xml` against `git diff` to highlight untested lines in changed code. | Apache-2.0 |
 | **Zeal Offline Docset Browser** | https://zealdocs.org/ | Airgap-friendly offline docset viewer for consulting Python, Playwright, and HTTP docs with zero WAN. | GPL-3.0 |
 | **pip-audit** | https://pypi.org/project/pip-audit/ | Audits Python wheels against a pre-staged vulnerability DB snapshot prior to airgap transfer. | Apache-2.0 |
 | **CycloneDX Python** | https://cyclonedx-python-library.readthedocs.io/ | Generates offline SBOMs (JSON/XML) for staged wheel inventories prior to airgap transfer. | Apache-2.0 |
@@ -170,3 +175,4 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Semantic Versioning (v2.0.0)** | https://semver.org/spec/v2.0.0.html | Versioning contract used for kit releases and migration bundle manifests. | CC-BY-3.0 |
 | **Conventional Commits (v1.0.0)** | https://www.conventionalcommits.org/en/v1.0.0/ | Commit message standard (`feat:`, `fix:`, `docs:`, `test:`) enforced in `CONTRIBUTING.md`. | CC-BY-3.0 |
 | **JSON Schema Specification** | https://json-schema.org/specification | Open schema contract for validating `repo-structure.json`, `e2e-audit.json`, and `manifest.json`. | Academic / BSD-style |
+| **SARIF Specification (v2.1.0)** | https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html | OASIS standard JSON schema for portable static-analysis, lint, and triage reports. | OASIS Open Standard |

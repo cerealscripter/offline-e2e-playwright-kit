@@ -6,7 +6,7 @@
 [![Framework](https://img.shields.io/badge/E2E-Playwright%20%2B%20pytest-2ead33.svg)](pyproject.toml)
 [![Git Cola](https://img.shields.io/badge/Git%20Cola-guitool%20actions-f05032.svg)](docs/GIT-COLA-AUTOMATION.md)
 [![CI](https://img.shields.io/badge/CI-offline%20template-64748b.svg)](.github/workflows/offline-e2e.yml)
-[![Awesome Sources](https://img.shields.io/badge/awesome-sources%20(98)-8b5cf6.svg)](docs/AWESOME-SOURCES.md)
+[![Awesome Sources](https://img.shields.io/badge/awesome-sources%20(104)-8b5cf6.svg)](docs/AWESOME-SOURCES.md)
 
 **Airgapped, Python-only Playwright + pytest E2E testing, codebase forensics, and Git Cola automation kit for Chrome for Testing — zero outbound network at runtime.**
 
@@ -23,7 +23,7 @@
 - [Git Cola Integration](#git-cola-integration)
 - [3-Layer Offline Isolation](#3-layer-offline-isolation)
 - [Environment Variables & CLI Reference](#environment-variables--cli-reference)
-- [Awesome Sources](#awesome-sources) *(98 curated, categorized, licensed references)*
+- [Awesome Sources](#awesome-sources) *(104 curated, categorized, licensed references)*
 - [CI Status Note](#ci-status-note)
 - [Verification Status](#verification-status)
 - [Repo Maturity Roadmap](#repo-maturity-roadmap)
@@ -102,11 +102,11 @@ playwright-offline-e2e/
 │   └── test_gen_cola_config.py      # Quoting, shortcut-collision & git-config verification tests
 ├── docs/
 │   ├── DEBUGGING-PLAYBOOK.md        # 12-phase runbook + 5-recipe Debugging Cookbook
-│   ├── AWESOME-SOURCES.md           # 98 curated, categorized, licensed references & specs
+│   ├── AWESOME-SOURCES.md           # 104 curated, categorized, licensed references & specs
 │   ├── GIT-COLA-AUTOMATION.md       # Canonical Git Cola guitool setup, quoting rules & Playwright/Puppeteer guide
 │   ├── GIT-COLA-AUTO.md             # Auto-generated 46-action Debug/* Git Cola guide
-│   ├── SCOUT-FINDINGS.md            # (Coming soon — sibling workstream) Repo scout & research findings
-│   └── VERIFY-REPORT.md             # (Coming soon — sibling workstream) Independent verification report
+│   ├── SCOUT-FINDINGS.md            # Repo audit, 30 citable tools, Git Cola sh -c/DIRNAME findings & P0/P1/P2 plan
+│   └── VERIFY-REPORT.md             # (Coming soon — staged locally, pending merge) Independent verification report
 ├── mega-guide/
 │   ├── MASTER.md                    # 50-chapter offline E2E, analysis & migration reference
 │   ├── SETUP.xlsx                   # Pure-stdlib generated multi-sheet configuration workbook
@@ -169,7 +169,7 @@ python3 tools/debugkit.py error-triage artifacts/junit.xml
 python3 tools/debugkit.py diff-impact --base HEAD~1
 ```
 
-> **Pending sibling reports:** `docs/SCOUT-FINDINGS.md` *(Coming soon)* and `docs/VERIFY-REPORT.md` *(Coming soon)*.
+> **Scout Findings & Pending Verification:** See [docs/SCOUT-FINDINGS.md](docs/SCOUT-FINDINGS.md) for the full repo gap audit (P0 AST/diff-impact/triage/generator closures, 30 citable airgap-aware tools, and P1/P2 roadmap); `docs/VERIFY-REPORT.md` *(Coming soon — staged locally, pending merge to `origin/main`)*.
 
 ---
 
@@ -180,6 +180,8 @@ Launch any offline Playwright, Puppeteer, CDP, or `pytest` audit directly from G
 - **Canonical Setup & Bridge Guide:** [docs/GIT-COLA-AUTOMATION.md](docs/GIT-COLA-AUTOMATION.md) — covers `guitool.*` keys, injected env vars (`GIT_GUITOOL`, `FILENAME`, `CUR_BRANCH`, `ARGS`, `REVISION`), gitconfig quoting traps, `tools/cola_bridge.py`, and Playwright vs Puppeteer over CDP.
 - **Included Config Pack:** [cola-e2e.gitconfig](cola-e2e.gitconfig) — 9 ready-to-include actions (`E2E/Run/Full Suite`, `E2E/Run/Smoke`, `E2E/Run/Selected File`, `E2E/Changed/Audit Branch`, `E2E/Chrome/Probe CDP`, `E2E/Chrome/Playwright via CDP`, `E2E/Report/Open in Chrome`, `E2E/Debug/Show Env`, `E2E/Debug/Git Trace`).
 - **Auto-Generated Debug Pack:** [docs/GIT-COLA-AUTO.md](docs/GIT-COLA-AUTO.md), [cola-tools.gitconfig](cola-tools.gitconfig), [tools/gen_cola_config.py](tools/gen_cola_config.py), and [tests/test_gen_cola_config.py](tests/test_gen_cola_config.py) auto-generate and round-trip verify 46 `[guitool "Debug/..."]` actions across `Debug/AST/`, `Debug/Git/`, `Debug/E2E/`, `Debug/Trace/`, and `Debug/Impact/`.
+
+> **Known correction:** Git Cola's `RunConfigAction.do` (`cola/cmds.py`) always launches `guitool.*.cmd` via `['sh', '-c', cmd]` (so Git Cola itself requires a POSIX `sh` such as Git-for-Windows `sh`, even though our Python scripts are shell-free) and injects `DIRNAME` alongside `FILENAME` when `needsfile = true` — see [docs/SCOUT-FINDINGS.md (Section 4.3)](docs/SCOUT-FINDINGS.md#43-verified-env-injection--new-findings).
 
 Copy-paste install/regenerate (PowerShell, single physical line each):
 
@@ -230,7 +232,7 @@ This kit enforces strict local-only execution across three independent layers so
 
 Looking for the underlying specs, static-analysis tools, git forensics utilities, OOXML references, or Awesome lists behind this kit?
 
-See **[docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md)** — a curated, categorized catalog of **98 citable resources** covering Playwright/pytest/Puppeteer, Chrome for Testing & CDP, Python AST/static analysis/call graphs, Git forensics, Git Cola actions, OOXML/XLSX specs, offline/airgap testing, SBOM/audit tools, and Awesome standards.
+See **[docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md)** — a curated, categorized catalog of **104 citable resources** covering Playwright/pytest/Puppeteer, Chrome for Testing & CDP, Python AST/static analysis/call graphs, Git forensics, Git Cola actions, OOXML/XLSX specs, offline/airgap testing, SBOM/audit tools, and Awesome standards.
 
 ---
 
@@ -270,12 +272,12 @@ Static & pure-stdlib checks verified locally at documentation build time (zero n
 | **P0** | Done | Changed-code diff impact tests & combined JSON/JUnit audit driver | [tests/test_code_changes.py](tests/test_code_changes.py), [tools/e2e_audit.py](tools/e2e_audit.py) |
 | **P0** | Done | Git Cola `Actions > E2E` bridge & 9-action config pack | [tools/cola_bridge.py](tools/cola_bridge.py), [cola-e2e.gitconfig](cola-e2e.gitconfig), [docs/GIT-COLA-AUTOMATION.md](docs/GIT-COLA-AUTOMATION.md) |
 | **P0** | Done | 50-ch Mega Guide, pure-stdlib OOXML `SETUP.xlsx` & `dist/` pipeline | [mega-guide/MASTER.md](mega-guide/MASTER.md), [mega-guide/tools/build_xlsx.py](mega-guide/tools/build_xlsx.py), [mega-guide/tools/pipeline.py](mega-guide/tools/pipeline.py) |
-| **P0** | Done | Awesome README hub, 98 sources, 12-phase playbook, templates, `Makefile` | [docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md), [docs/DEBUGGING-PLAYBOOK.md](docs/DEBUGGING-PLAYBOOK.md), [Makefile](Makefile) |
+| **P0** | Done | Awesome README hub, 104 sources, 12-phase playbook, templates, `Makefile` | [docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md), [docs/DEBUGGING-PLAYBOOK.md](docs/DEBUGGING-PLAYBOOK.md), [Makefile](Makefile) |
 | **P0** | Done | Pure-stdlib AST/complexity/imports/deadcode/forensics CLI + tests | [tools/debugkit.py](tools/debugkit.py), [tests/test_debugkit.py](tests/test_debugkit.py) |
 | **P0** | Done | 46-action `Debug/*` Git Cola generator, config, guide & tests | [tools/gen_cola_config.py](tools/gen_cola_config.py), [cola-tools.gitconfig](cola-tools.gitconfig), [docs/GIT-COLA-AUTO.md](docs/GIT-COLA-AUTO.md), [tests/test_gen_cola_config.py](tests/test_gen_cola_config.py) |
-| **P1** | In Progress | Repository scout findings & independent verification report *(Coming soon)* | `docs/SCOUT-FINDINGS.md`, `docs/VERIFY-REPORT.md` |
-| **P2** | Planned | Pre-built offline GHCR container image publish & runner validation | [Dockerfile](Dockerfile), [.github/workflows/offline-e2e.yml](.github/workflows/offline-e2e.yml) |
-| **P2** | Planned | Cross-link committed scout/verify reports, add `LICENSE` & `v1.1.0` tag | [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md) |
+| **P0** | Done | Repo scout findings: 30 citable tools, Git Cola `sh -c`/`DIRNAME` audit, P0–P2 plan | [docs/SCOUT-FINDINGS.md](docs/SCOUT-FINDINGS.md) |
+| **P1** | In Progress | Independent verification report *(staged locally, pending merge)* · call graphs, `--allow-dirty`, unified diff | `docs/VERIFY-REPORT.md`, [tests/test_code_changes.py](tests/test_code_changes.py), [tools/e2e_audit.py](tools/e2e_audit.py) |
+| **P2** | Planned | `tree-sitter` multi-language AST, SARIF output, [mega-guide/MASTER.md](mega-guide/MASTER.md) Ch. 10–50, GHCR image & `v1.1.0` | [Dockerfile](Dockerfile), [.github/workflows/offline-e2e.yml](.github/workflows/offline-e2e.yml), [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ---
 
@@ -294,7 +296,7 @@ First 10 copy-paste commands for a new contributor (one physical line each; use 
 9. Run changed-code audit against `main`: `E2E_BASE_REF=origin/main python3 tools/e2e_audit.py --base origin/main --base-url http://127.0.0.1:4173`
 10. Create a feature branch before editing: `git checkout -b feat/my-offline-improvement`
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [bug_report.yml](.github/ISSUE_TEMPLATE/bug_report.yml), [feature_request.yml](.github/ISSUE_TEMPLATE/feature_request.yml), and [PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) before opening a PR.
+See [CONTRIBUTING.md](CONTRIBUTING.md), [config.yml](.github/ISSUE_TEMPLATE/config.yml), [bug_report.yml](.github/ISSUE_TEMPLATE/bug_report.yml), [feature_request.yml](.github/ISSUE_TEMPLATE/feature_request.yml), [PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md), and snippet tests ([test_xlsx_snippets.py](mega-guide/tests/test_xlsx_snippets.py), [test_pipeline_snippets.py](mega-guide/tests/test_pipeline_snippets.py), [test_health_snippets.py](mega-guide/tests/test_health_snippets.py), [test_migration_snippets.py](mega-guide/tests/test_migration_snippets.py)) before opening a PR.
 
 ---
 
