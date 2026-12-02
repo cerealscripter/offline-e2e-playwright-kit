@@ -1243,6 +1243,58 @@ def test_trace_parse_allow_hosts_verdict(tmp_path: Path):
     assert "[PASS]" in txt.stdout
 
 
+def test_ast_summary_async_blocking_calls(tmp_path: Path):
+    src = tmp_path / "async_ops.py"
+    src.write_text(
+        "import asyncio\n\n"
+        "async def bad():\n"
+        "    with open('/tmp/x') as f:\n"
+        "        data = f.read()\n"
+        "    asyncio.sleep(1)\n\n"
+        "def sync_ok():\n"
+        "    with open('/tmp/y') as f:\n"
+        "        return f.read()\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["ast-summary", str(src), "--format", "json"])
+    assert proc.returncode == 0
+    flags = [f for f in json.loads(proc.stdout)["flags"] if f["kind"] == "async-blocking-call"]
+    assert any("open(...)" in f["detail"] for f in flags), flags
+    assert any("read(...)" in f["detail"] for f in flags), flags
+    assert all(f["line"] <= 8 for f in flags), flags
+
+
+def test_imports_license_hints(tmp_path: Path):
+    (tmp_path / "mod.py").write_text(
+        "import requests\nimport gpl_package\nimport json\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["imports", str(tmp_path), "--format", "json"])
+    assert proc.returncode == 0
+    hints = {h["module"]: h for h in json.loads(proc.stdout)["license_hints"]}
+    assert hints["requests"]["risk"] == "Apache-2.0"
+    assert hints["gpl_package"]["risk"].startswith("copyleft")
+    assert all("Verify manually" in h["note"] for h in hints.values())
+    txt = _run_cli(["imports", str(tmp_path)])
+    assert "License-risk hints" in txt.stdout
+
+
+def test_bisect_plan_skip_guidance(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    proc = _run_cli(["bisect-plan", "HEAD", "HEAD", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert any("exit 125" in n for n in data["skip_guidance"])
+    assert any("bisect skip" in c for c in data["commands"])
+    txt = _run_cli(["bisect-plan", "HEAD", "HEAD", "--repo", str(repo)])
+    assert "Skip guidance" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1309,6 +1361,9 @@ def _run_standalone() -> int:
         test_complexity_churn_hotspots,
         test_deadcode_dynamic_reference_hints,
         test_trace_parse_allow_hosts_verdict,
+        test_ast_summary_async_blocking_calls,
+        test_imports_license_hints,
+        test_bisect_plan_skip_guidance,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

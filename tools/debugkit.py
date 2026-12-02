@@ -59,6 +59,24 @@ RISKY_ATTR_CALLS: dict[tuple[str, str], str] = {
     ("os", "popen"): "shell",
     ("tempfile", "mktemp"): "tempfile",
 }
+BLOCKING_CALL_NAMES: frozenset[str] = frozenset({
+    "open", "read", "write", "readline", "readlines", "writelines",
+    "sleep", "run", "wait", "communicate", "execute", "input",
+})
+LICENSE_RISK_TABLE: dict[str, str] = {
+    "pytest": "MIT",
+    "requests": "Apache-2.0",
+    "urllib3": "MIT",
+    "numpy": "BSD-3-Clause",
+    "pandas": "BSD-3-Clause",
+    "cryptography": "Apache-2.0 OR BSD-3-Clause",
+    "pyyaml": "MIT",
+    "beautifulsoup4": "MIT",
+    "lxml": "BSD-3-Clause",
+    "playwright": "Apache-2.0",
+    "gpl-package": "copyleft (GPL)",
+    "gpl_package": "copyleft (GPL)",
+}
 
 COMPLEXITY_BRANCH_NODES: tuple[type[ast.AST], ...] = (
     ast.If,
@@ -586,6 +604,27 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
                 "kind": eff["kind"],
                 "detail": eff["detail"],
             })
+
+        for async_fn in ast.walk(parsed.tree):
+            if not isinstance(async_fn, ast.AsyncFunctionDef):
+                continue
+            for sub in ast.walk(async_fn):
+                if not isinstance(sub, ast.Call):
+                    continue
+                fn = sub.func
+                if isinstance(fn, ast.Name):
+                    call_name = fn.id
+                elif isinstance(fn, ast.Attribute):
+                    call_name = fn.attr
+                else:
+                    continue
+                if call_name in BLOCKING_CALL_NAMES:
+                    flags.append({
+                        "file": parsed.rel_path,
+                        "line": sub.lineno,
+                        "kind": "async-blocking-call",
+                        "detail": f"blocking {call_name}(...) inside async def {async_fn.name}",
+                    })
 
         cycle_imports = _cycle_risk_imports(parsed.tree)
         totals["cycle_risk_imports"] += len(cycle_imports)
@@ -1118,6 +1157,15 @@ def analyze_imports(target: Path, layers: list[str] | None = None) -> dict[str, 
                     })
         layer_violations.sort(key=lambda v: (v["from"], v["to"]))
 
+    license_hints = [
+        {
+            "module": module,
+            "risk": LICENSE_RISK_TABLE.get(module.lower(), "unknown"),
+            "note": "Verify manually against installed package metadata (airgap: no network lookup).",
+        }
+        for module in sorted(external_used)
+    ]
+
     return {
         "command": "imports",
         "target": str(target),
@@ -1130,6 +1178,7 @@ def analyze_imports(target: Path, layers: list[str] | None = None) -> dict[str, 
         "layer_violations": layer_violations,
         "stdlib": sorted(stdlib_used),
         "external": sorted(external_used),
+        "license_hints": license_hints,
         "files": per_file,
         "errors": errors,
         "warnings": warnings,
@@ -1147,6 +1196,10 @@ def format_imports(data: dict[str, Any]) -> str:
         f"External packages: {', '.join(data['external']) if data['external'] else 'none'}",
         f"Stdlib modules: {', '.join(data['stdlib']) if data['stdlib'] else 'none'}",
     ]
+    if data.get("license_hints"):
+        lines.append("License-risk hints (heuristic; verify manually):")
+        for h in data["license_hints"]:
+            lines.append(f"  - {h['module']}: {h['risk']} — {h['note']}")
     if data["cycles"]:
         lines.append("Cycles detected:")
         for cyc in data["cycles"]:
@@ -1979,8 +2032,19 @@ def build_bisect_plan(
         f"git -C \"{repo_str}\" bisect run {python_runner}",
         "# Or pure-stdlib compile check (zero deps):",
         f"git -C \"{repo_str}\" bisect run {stdlib_runner}",
+        "# Flaky/unknown revision? Skip it instead of mislabeling:",
+        f"git -C \"{repo_str}\" bisect skip",
+        f"git -C \"{repo_str}\" bisect skip <first-bad> <last-bad>",
+        "# In an automated `bisect run`, exit code 125 means 'skip this commit':",
+        "#   python -c \"import sys; sys.exit(125)  # flaky/unknown result\"",
         f"git -C \"{repo_str}\" bisect log",
         f"git -C \"{repo_str}\" bisect reset",
+    ]
+
+    skip_guidance = [
+        "Use `git bisect skip` when the current checkout cannot be tested (build broken, flaky test, missing fixture).",
+        "A `bisect run` script should exit 125 for indeterminate results so git skips that commit rather than mislabeling it.",
+        "Skipping too many commits collapses the range; inspect `git bisect log` and re-run with a narrower good/bad pair if needed.",
     ]
 
     return {
@@ -1997,6 +2061,7 @@ def build_bisect_plan(
         "test_template": test_template,
         "stdlib_check_command": stdlib_runner,
         "commands": steps,
+        "skip_guidance": skip_guidance,
         "warnings": warnings,
     }
 
@@ -2016,6 +2081,10 @@ def format_bisect_plan(data: dict[str, Any]) -> str:
     lines.append("Runbook commands:")
     for cmd in data["commands"]:
         lines.append(f"  {cmd}")
+    if data.get("skip_guidance"):
+        lines.append("Skip guidance for flaky/unknown revisions:")
+        for note in data["skip_guidance"]:
+            lines.append(f"  * {note}")
     return "\n".join(lines)
 
 
@@ -3804,6 +3873,7 @@ def run_selftest() -> dict[str, Any]:
             ("git-forensics:stale", ["git-forensics", "--stale-days", "0", "--repo", str(root)], "Stale files"),
             ("bisect-plan", ["bisect-plan", "v0.1.0", "HEAD", "--repo", str(root), "--write-ops"], "git -C"),
             ("bisect-plan:template", ["bisect-plan", "v0.1.0", "HEAD", "--test-template", "python -m pytest -q -k {test}", "--test-expr", "smoke", "--repo", str(root)], "-k smoke"),
+            ("bisect-plan:skip", ["bisect-plan", "v0.1.0", "HEAD", "--repo", str(root)], "Skip guidance"),
             ("trace-parse:git", ["trace-parse", str(git_trace), "--write-ops", "--repo", str(root)], "built-in: git status"),
             ("trace-parse:git2", ["trace-parse", str(git_trace2), "--repo", str(root)], "Trace2 events:"),
             ("trace-parse:junit", ["trace-parse", str(junit_xml), "--write-ops", "--repo", str(root)], "junit-xml"),
