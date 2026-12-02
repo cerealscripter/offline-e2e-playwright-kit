@@ -735,7 +735,16 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
     return items
 
 
-def bootstrap_reports(report_dir: Path, specs: Iterable[ToolSpec], repo_root: Path) -> dict[str, object]:
+def bootstrap_reports(
+    report_dir: Path,
+    specs: Iterable[ToolSpec],
+    repo_root: Path,
+    *,
+    config_path: Path = DEFAULT_OUTPUT,
+    python_path: str = DEFAULT_PYTHON_PATH,
+    rematerialize_token: str | None = None,
+    portable_token: str | None = None,
+) -> dict[str, object]:
     """Run all audits into a directory so --report-summary always has fresh inputs."""
     specs = list(specs)
     report_dir = Path(report_dir)
@@ -751,15 +760,23 @@ def bootstrap_reports(report_dir: Path, specs: Iterable[ToolSpec], repo_root: Pa
     write_manifest_snapshot(paths["manifest"], specs)
 
     try:
-        actual = verify_gitconfig(DEFAULT_OUTPUT, specs, repo_root, strict=True)
+        actual = verify_gitconfig(
+            config_path,
+            specs,
+            repo_root,
+            python_path=python_path,
+            rematerialize_token=rematerialize_token,
+            strict=True,
+        )
         verify_payload = {
             "status": "verified",
             "ok": True,
-            "output": str(DEFAULT_OUTPUT),
+            "output": str(config_path),
             "tools": len(specs),
             "keys": len(actual),
-            "portable": False,
-            "python_path": DEFAULT_PYTHON_PATH,
+            "portable": bool(rematerialize_token),
+            "portable_token": portable_token,
+            "python_path": python_path,
             "strict": True,
         }
     except Exception as exc:
@@ -1398,7 +1415,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.bootstrap_reports:
         boot_specs = load_manifest(args.manifest) if args.manifest else default_manifest()
-        boot = bootstrap_reports(args.bootstrap_reports, boot_specs, args.repo_root)
+        boot = bootstrap_reports(
+            args.bootstrap_reports,
+            boot_specs,
+            args.repo_root,
+            config_path=args.output,
+            python_path=args.python_path,
+            rematerialize_token=(
+                token if (args.portable_token and not args.portable) else None
+            ),
+            portable_token=args.portable_token,
+        )
         if args.json:
             print(json.dumps(boot, indent=2))
         else:

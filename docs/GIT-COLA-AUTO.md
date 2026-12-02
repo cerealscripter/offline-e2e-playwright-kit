@@ -72,6 +72,12 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 
 `--report-summary` requires these fresh artifacts; if any report is missing or stale it fails with `FAIL` and exit code 1. Re-run `--bootstrap-reports` after changing the manifest, generator, or sibling tools.
 
+`--bootstrap-reports` honors `--output` (custom config path), `--python-path` (interpreter token), and `--portable-token` (external portable config token; rematerialized to `--repo-root` in memory), so the same prelude works for VM/container artifacts. Example:
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --bootstrap-reports "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --output "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\custom.gitconfig" --python-path python3 --json
+```
+
 ### Combined human-readable audit view (`--report-summary`)
 
 Reads the four reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json` + `SHA256SUMS.txt`) from `--report-dir` (default `artifacts`) and prints one PASS/FAIL line per check; exit code is nonzero if any check fails or a report is missing/stale. Add `--json-out <path>` to also persist the combined summary as JSON (with `--checksum-manifest` if desired):

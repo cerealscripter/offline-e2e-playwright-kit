@@ -500,6 +500,44 @@ def test_tampered_summary_detected_by_checksum(tmp_path: Path) -> None:
     assert expected != actual
 
 
+def test_bootstrap_reports_custom_output_config(tmp_path: Path) -> None:
+    custom_cfg = tmp_path / "custom.gitconfig"
+    gcg.generate_config(custom_cfg, gcg.default_manifest(), ROOT)
+    before = custom_cfg.read_bytes()
+    report_dir = tmp_path / "artifacts-custom"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir), "--output", str(custom_cfg), "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    verify = json.loads((report_dir / "cola-verify.json").read_text(encoding="utf-8"))
+    assert verify["ok"] is True
+    assert verify["output"] == str(custom_cfg)
+    assert custom_cfg.read_bytes() == before
+
+
+def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
+    py3_cfg = tmp_path / "python3.gitconfig"
+    gcg.generate_config(py3_cfg, gcg.default_manifest(), ROOT, python_path="python3")
+    report_dir = tmp_path / "artifacts-py3"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir), "--output", str(py3_cfg), "--python-path", "python3"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    verify = json.loads((report_dir / "cola-verify.json").read_text(encoding="utf-8"))
+    assert verify["ok"] is True
+    assert verify["python_path"] == "python3"
+    summary = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert summary.stdout.count("PASS") == 4
+
+
 def test_bootstrap_reports_creates_all_artifacts(tmp_path: Path) -> None:
     proc = subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
