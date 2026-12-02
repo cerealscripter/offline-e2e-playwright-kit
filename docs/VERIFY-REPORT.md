@@ -233,3 +233,25 @@ Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/dat
 **Notes:** one real P1 remains open in in-flight `tools/debugkit.py` (trace-parse `_action_profile` NameError, plus flaky git-forensics/trace tests). All non-debugkit checks green. In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_gen_cola_config.py`, `tools/debugkit.py`. Residual P2: pytest unavailable; BOM in `tests/test_gen_cola_config.py`; report-summary requires pre-generated audit JSON + SHA256SUMS in report dir.
 
 **NEXT:** round 9 — re-run battery; confirm debugkit suite green after BUILD commits; re-check 57/57, 48/165, 43/gen + debugkit count, 4 audits, report-summary preconditions, manifest, git sync. Stop only on explicit human STOP.
+
+---
+
+# ROUND 9 SNAPSHOT — 2026-12-01 (HEAD 96a1ff8 -> 427b9f1)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report.
+
+| Check | Result | Exact command + output excerpt |
+|-------|--------|--------------------------------|
+| 9-1 P1 from round 8 | **CLOSED** | Fix commit `96a1ff8` (BUILD A). `py -3 tools/debugkit.py selftest` -> `DebugKit Selftest v1.0.0: 27/27 PASS, 0 FAIL`, `SELFTEST_RC=0` (no `_action_profile` NameError, no `trace-parse:pw` failure). `py -3 tests/test_debugkit.py` -> `Summary: 34/34 passed, 0 failed RC=0` (rechecked at 427b9f1, still 34/34) |
+| 9-2 DIRNAME | PASS | `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` |
+| 9-3 gitconfigs + 57/57 | PASS | `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shorts=0 dupnames=0 dupshorts=0 bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shorts=48 dupnames=0 dupshorts=0 bad=0 inline=0`; `TOTAL_CMDS=57 PYTHON_ONLY=57 SHELL_HITS=0` |
+| 9-4 py_compile | PASS | `PY_COMPILE_TOTAL=27 FAILS=0` |
+| 9-5 gen tests | PASS (transient resolved) | at 96a1ff8 one run ended `AssertionError RC=1` while BUILD files were in flight; immediate re-run at 427b9f1 -> `ALL 49 TESTS PASSED RC=0` (47->49) |
+| 9-6 audits + report-summary | PASS | verify `48 tools, 165 keys` RC=0; prompts `0 violations (5 argprompt, 2 revprompt)` RC=0; drift `0 entries` RC=0; checksum `48 tools, 165 keys` RC=0; `--report-summary --report-dir <temp pre-gen JSONs>` -> `verify PASS`, `prompts PASS`, `drift PASS`, `manifest PASS 48 tools, digest ok`, `RC=0` |
+| 9-7 XLSX / bundle / manifest | PASS | `SETUP.xlsx testzip=None sheets=8` (both); `BUNDLE testzip=None entries=13`; `MANIFEST entries=9 MISMATCHES=[]`; `SHA256SUMS_MATCH=True` |
+| 9-8 pytest collection | BLOCKED | `py -3 -m pytest --collect-only -q` -> `No module named pytest` (host env; no install) |
+| 9-9 git sync | PASS | `AHEAD_BEHIND= 0 0`, remote `cerealscripter/offline-e2e-playwright-kit`; no push by verifier |
+
+**Notes:** Round-8 P1 is CLOSED with direct evidence (96a1ff8). No open defects. In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_gen_cola_config.py`, `tools/gen_cola_config.py` — all compile. Residual P2: pytest unavailable on host; UTF-8 BOM in `tests/test_gen_cola_config.py` (compile-safe); report-summary requires pre-generated audit JSONs + SHA256SUMS.
+
+**NEXT:** round 10 — re-run battery at then-current HEAD; confirm in-flight edits landed; re-check 57/57, 48/165, 49/gen + 34/debugkit, audits, report-summary, manifest, git sync. Stop only on explicit human STOP.
