@@ -155,3 +155,53 @@ tree-sitter multi-language, SARIF + JSON schemas, compiled backends behind flags
 
 ## 7. NEXT
 Round 2: verify VM Python pins (from parent-provided text), draft `action-manifest.json` schema with proposed actions, git-config quoting round-trip on approved scratch path.
+
+---
+
+## ROUND 2 — 2026-12-01 (post-landing accuracy + closure audit)
+
+**STATUS:** DONE (bounded). No files other than this one touched.
+
+**Verified landed counts (read-only, exact):** `cola-tools.gitconfig` = **48** `[guitool]` actions / **165** keys (**39** debugkit.py + **9** cola_bridge.py); `cola-e2e.gitconfig` = **9** actions / **23** keys; `tests/test_debugkit.py` = **23** test functions; `tests/test_gen_cola_config.py` = **27** test functions; `tools/debugkit.py` selftest = **22** CLI checks (`debugkit.py:3175-3198`) + 1 `ops-json-artifacts` check (`:3234-3243`) = **23**; `debugkit.py` has **12** subparsers, `cola_bridge.py` **9**; repo has **27** `.py` files, **18** `test_*.py` files, **96** test functions; `AWESOME-SOURCES.md` has **120** catalog rows; `MASTER.md` still has **9** written chapters. `cola_bridge.py:35-37` now captures `DIRNAME`.
+
+### R2.1 Remaining doc/code mismatches (file + line)
+
+| # | Claim (stale) | Actual | File + line |
+| --- | --- | --- | --- |
+| 1 | "46 actions" / "159 keys" / "8/8 tests" | 48 actions / 165 keys / 27 tests | `README.md:90,107,182,256`; `docs/DEBUGGING-PLAYBOOK.md:472,479,488,491` |
+| 2 | "14/14 selftest + 10/10 unit tests" | 22+1 selftest checks / 23 unit tests | `README.md:254`; `docs/DEBUGGING-PLAYBOOK.md:474`; `docs/VERIFY-REPORT.md:24` |
+| 3 | "37/37 debugkit subcommands" | 39 debugkit tools; only 12 subparsers exist (all valid) | `README.md:257`; `docs/DEBUGGING-PLAYBOOK.md:473` |
+| 4 | "18 test files, 62 test functions" | 18 files, **96** functions | `README.md:259`; `docs/DEBUGGING-PLAYBOOK.md:476`; `docs/VERIFY-REPORT.md:23` |
+| 5 | "112 curated sources" | **120** catalog rows | `README.md:9,26,235`; `docs/DEBUGGING-PLAYBOOK.md:486` |
+| 6 | "50-ch Mega Guide — Done" | 9 chapters written (Ch. 10–50 planned; README:281 contradicts itself) | `README.md:275` vs `:281`; `mega-guide/MASTER.md` |
+| 7 | Upstream file `cola/guitools.py` | No such file; authoritative env injection is `cola/cmds.py::RunConfigAction.do` | `docs/AWESOME-SOURCES.md:140` |
+| 8 | "no sh -c" in guitool advice (conflicts with same doc's `:460` and `README.md:184`) | Git Cola always runs `sh -c`; avoid *shell metacharacters*, not sh itself | `docs/DEBUGGING-PLAYBOOK.md:284` |
+| 9 | "`DIRNAME` not captured in code" (verifier gap) | Now captured | `docs/VERIFY-REPORT.md:82` vs `tools/cola_bridge.py:35-37,130` |
+| 10 | "46/46 actions valid" verify evidence | Re-run needed at 48/165 | `docs/VERIFY-REPORT.md:14,16,19,77` |
+
+### R2.2 P0/P1 closure matrix (Round 1 recommendation → status → evidence)
+
+| Rec | Status | Evidence |
+| --- | --- | --- |
+| P0-1 AST inventory | **CLOSED** | `tools/debugkit.py` (`ast-summary`); `tests/test_debugkit.py:47,360,391` |
+| P0-2 AST-based test references | **PARTIAL** | `debugkit.py` `diff-impact` shipped (`tests/test_debugkit.py:323,561,743`), but legacy substring check remains at `tests/test_code_changes.py:54` |
+| P0-3 diff-coverage interpretation | **PARTIAL** | `debugkit.py:1847,1919,2296-2319` parses `coverage.xml` (`tests/test_debugkit.py:495`); no per-changed-line coverage join |
+| P0-4 failure triage + log parsing | **CLOSED** | `error-triage` + `trace-parse` (`tests/test_debugkit.py:293,627,495,770`) |
+| P0-5 manifest generator + DIRNAME | **CLOSED** | `tools/gen_cola_config.py`, `cola-tools.gitconfig` (48/165), `tools/cola_bridge.py:35-37`, `tests/test_gen_cola_config.py` (27 tests) |
+| P0-6 doc corrections | **PARTIAL** | `sh -c`/`DIRNAME` fixed (`README.md:184`, playbook:460), but R2.1 count drift remains |
+| P1-1 call graphs | **OPEN** | No callgraph in debugkit; `pycg`/`code2flow`/`pyan3` only cited at `docs/AWESOME-SOURCES.md:83,102,106` |
+| P1-2 dependency/import map | **CLOSED** | `debugkit.py` `imports` cycles/chains (`tests/test_debugkit.py:128,770`) |
+| P1-3 git forensics | **CLOSED** | `debugkit.py` `git-forensics` (`tests/test_debugkit.py:186,456`) |
+| P1-4 bisect automation | **PARTIAL** | `bisect-plan` emits runbook only; no `git bisect run` driver (`tests/test_debugkit.py:222`) |
+| P1-5 staged ruff/mypy static gate | **OPEN** | `requirements.txt:1-12` unchanged; no `tool.ruff`/`tool.mypy` config |
+| P1-6 CI workflow | **CLOSED** | `.github/workflows/offline-e2e.yml` exists |
+| P1-7 `--allow-dirty` + unified diff | **OPEN** | No `allow_dirty` in any `.py`; `README.md:280` still "In Progress" |
+
+### R2.3 New gaps / next actions
+- P0: refresh stale counts in `README.md`, `DEBUGGING-PLAYBOOK.md`, `VERIFY-REPORT.md` (R2.1 #1–6, #10); re-run verifier at 48 actions.
+- P1: close P0-2 in-place by switching `tests/test_code_changes.py:54` to `debugkit diff-impact`; add coverage-diff join and executable bisect driver.
+- P2: MASTER.md Ch. 10–50, SARIF output, optional wheels.
+
+**RISKS:** Counts are static snapshots; concurrent BUILD edits may drift again. No pytest run performed (host lacks pytest; VM-only). Commit scoped to this file only; no push.
+
+**NEXT:** Awaiting explicit STOP or parent assignment; next scout round = doc count drift recheck after edits land.
