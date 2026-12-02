@@ -78,6 +78,16 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --bootstrap-reports "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --output "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\custom.gitconfig" --python-path python3 --json
 ```
 
+### Linux VM fresh-checkout chain (custom config + python3)
+
+Single physical Bash line — local files only, no network:
+
+```bash
+python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --bootstrap-reports /workspace/playwright-offline-e2e/artifacts --output /workspace/playwright-offline-e2e/cola-tools.gitconfig --python-path python3 --repo-root /workspace/playwright-offline-e2e --json && python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --report-summary --report-dir /workspace/playwright-offline-e2e/artifacts
+```
+
+`--repo-root` must match the actual checkout on the VM so the generated `cmd` paths resolve. For an externally generated portable config, also pass `--portable-token <TOKEN>`; the token is rematerialized to `--repo-root` in memory for round-trip verification (the config file itself is unchanged).
+
 ### Combined human-readable audit view (`--report-summary`)
 
 Reads the four reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json` + `SHA256SUMS.txt`) from `--report-dir` (default `artifacts`) and prints one PASS/FAIL line per check; exit code is nonzero if any check fails or a report is missing/stale. Add `--json-out <path>` to also persist the combined summary as JSON (with `--checksum-manifest` if desired):

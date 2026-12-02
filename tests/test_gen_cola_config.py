@@ -500,6 +500,48 @@ def test_tampered_summary_detected_by_checksum(tmp_path: Path) -> None:
     assert expected != actual
 
 
+def test_docs_linux_vm_chain_snippet_smoke() -> None:
+    doc = (ROOT / "docs" / "GIT-COLA-AUTO.md").read_text(encoding="utf-8")
+    chain = next(
+        line for line in doc.splitlines()
+        if line.startswith("python3 /workspace/") and "--bootstrap-reports" in line
+    )
+    for required in (
+        "--bootstrap-reports",
+        "--output",
+        "--python-path python3",
+        "--repo-root /workspace/playwright-offline-e2e",
+        "--json",
+        "--report-summary",
+        "--report-dir",
+        "&&",
+    ):
+        assert required in chain, f"Linux VM chain missing {required!r}"
+    assert "--portable-token" in doc
+    assert "--repo-root" in doc
+
+
+def test_bootstrap_custom_output_then_report_summary(tmp_path: Path) -> None:
+    custom_cfg = tmp_path / "custom.gitconfig"
+    gcg.generate_config(custom_cfg, gcg.default_manifest(), ROOT)
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir), "--output", str(custom_cfg)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    verify = json.loads((report_dir / "cola-verify.json").read_text(encoding="utf-8"))
+    assert verify["ok"] is True
+    assert verify["output"] == str(custom_cfg)
+    summary = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert summary.returncode == 0
+    assert summary.stdout.count("PASS") == 4
+
+
 def test_bootstrap_reports_custom_output_config(tmp_path: Path) -> None:
     custom_cfg = tmp_path / "custom.gitconfig"
     gcg.generate_config(custom_cfg, gcg.default_manifest(), ROOT)
