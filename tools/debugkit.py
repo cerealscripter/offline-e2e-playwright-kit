@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import datetime
 import io
 import json
 import math
@@ -53,6 +54,11 @@ STDLIB_MODULES: frozenset[str] = frozenset(
 
 RISKY_CALL_NAMES: frozenset[str] = frozenset({"eval", "exec"})
 RISKY_MODULES: frozenset[str] = frozenset({"pickle", "_pickle", "cPickle", "subprocess"})
+RISKY_ATTR_CALLS: dict[tuple[str, str], str] = {
+    ("os", "system"): "shell",
+    ("os", "popen"): "shell",
+    ("tempfile", "mktemp"): "tempfile",
+}
 
 COMPLEXITY_BRANCH_NODES: tuple[type[ast.AST], ...] = (
     ast.If,
@@ -374,6 +380,15 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
                                 "kind": orig_sym,
                                 "detail": f"call {func.id}(...) -> builtins.{orig_sym}",
                             })
+                        else:
+                            risky_kind = RISKY_ATTR_CALLS.get((orig_mod, orig_sym))
+                            if risky_kind:
+                                flags.append({
+                                    "file": parsed.rel_path,
+                                    "line": node.lineno,
+                                    "kind": risky_kind,
+                                    "detail": f"call {func.id}(...) -> {orig_mod}.{orig_sym}",
+                                })
                 elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
                     resolved_mod = module_aliases.get(func.value.id, func.value.id)
                     if resolved_mod in RISKY_MODULES:
@@ -389,6 +404,53 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
                             "kind": kind,
                             "detail": f"call {func.value.id}.{func.attr}(...){alias_note}",
                         })
+                    risky_kind = RISKY_ATTR_CALLS.get((resolved_mod, func.attr))
+                    if risky_kind:
+                        flags.append({
+                            "file": parsed.rel_path,
+                            "line": node.lineno,
+                            "kind": risky_kind,
+                            "detail": f"call {func.value.id}.{func.attr}(...) -> {resolved_mod}.{func.attr}",
+                        })
+
+                # shell=True is a high-signal shell-injection pattern
+                if any(
+                    kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                    for kw in node.keywords
+                ):
+                    flags.append({
+                        "file": parsed.rel_path,
+                        "line": node.lineno,
+                        "kind": "shell=True",
+                        "detail": "subprocess-style call with shell=True",
+                    })
+
+                # getattr(module, 'dangerous_name')(...) / __import__(...)
+                if (
+                    isinstance(func, ast.Call)
+                    and isinstance(func.func, ast.Name)
+                    and func.func.id == "getattr"
+                    and len(func.args) >= 2
+                    and isinstance(func.args[0], ast.Name)
+                    and isinstance(func.args[1], ast.Constant)
+                    and isinstance(func.args[1].value, str)
+                ):
+                    dyn_mod = module_aliases.get(func.args[0].id, func.args[0].id)
+                    dyn_attr = func.args[1].value
+                    if dyn_mod in RISKY_MODULES or (dyn_mod, dyn_attr) in RISKY_ATTR_CALLS or dyn_attr in RISKY_CALL_NAMES:
+                        flags.append({
+                            "file": parsed.rel_path,
+                            "line": node.lineno,
+                            "kind": "dynamic_call",
+                            "detail": f"getattr({func.args[0].id}, {dyn_attr!r})(...)" ,
+                        })
+                if isinstance(func, ast.Name) and func.id == "__import__":
+                    flags.append({
+                        "file": parsed.rel_path,
+                        "line": node.lineno,
+                        "kind": "dynamic_import",
+                        "detail": "__import__(...) dynamic module load",
+                    })
 
         for key in ("functions", "async_functions", "classes", "imports", "loops", "excepts"):
             totals[key] += counts[key]
@@ -485,6 +547,21 @@ def _score_function_body(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> int
     return score
 
 
+def _max_nesting_depth(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
+    best = 0
+    stack: list[tuple[ast.AST, int]] = [(n, 0) for n in fn_node.body]
+    nesting_nodes = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try)
+    while stack:
+        node, depth = stack.pop()
+        if node is not fn_node and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(node, nesting_nodes):
+            depth += 1
+            best = max(best, depth)
+        stack.extend((child, depth) for child in ast.iter_child_nodes(node))
+    return best
+
+
 def _collect_functions_recursive(
     node: ast.AST,
     prefix: str,
@@ -505,6 +582,7 @@ def _collect_functions_recursive(
                 "line": child.lineno,
                 "lines": max(1, end_line - child.lineno + 1),
                 "complexity": _score_function_body(child),
+                "nesting": _max_nesting_depth(child),
             })
             _collect_functions_recursive(child, f"{qual}.<locals>", rel_file, out)
         else:
@@ -529,6 +607,27 @@ def analyze_complexity(target: Path, threshold: int = 10, top: int = 25) -> dict
     scores = [e["complexity"] for e in entries]
     above = [e for e in entries if e["complexity"] >= threshold]
 
+    file_agg: dict[str, dict[str, Any]] = {}
+    for e in entries:
+        rec = file_agg.setdefault(e["file"], {
+            "file": e["file"],
+            "functions": 0,
+            "total_complexity": 0,
+            "max_complexity": 0,
+            "max_nesting": 0,
+            "above_threshold": 0,
+        })
+        rec["functions"] += 1
+        rec["total_complexity"] += e["complexity"]
+        rec["max_complexity"] = max(rec["max_complexity"], e["complexity"])
+        rec["max_nesting"] = max(rec["max_nesting"], e["nesting"])
+        if e["complexity"] >= threshold:
+            rec["above_threshold"] += 1
+    file_rows = sorted(
+        file_agg.values(),
+        key=lambda r: (-r["total_complexity"], -r["above_threshold"], r["file"]),
+    )
+
     return {
         "command": "complexity",
         "target": str(target),
@@ -538,8 +637,11 @@ def analyze_complexity(target: Path, threshold: int = 10, top: int = 25) -> dict
             "max_complexity": max(scores) if scores else 0,
             "avg_complexity": round(sum(scores) / len(scores), 2) if scores else 0.0,
             "above_threshold": len(above),
+            "max_nesting": max((e["nesting"] for e in entries), default=0),
+            "file_count": len(file_rows),
         },
         "ranked": entries[:top] if top > 0 else entries,
+        "file_hotspots": file_rows[: max(1, min(top, 15))] if top > 0 else file_rows,
         "all_count": len(entries),
         "errors": errors,
         "warnings": warnings,
@@ -552,17 +654,28 @@ def format_complexity(data: dict[str, Any]) -> str:
         f"Complexity Report: {data['target']}",
         (
             f"Functions: {s['total_functions']} | Max: {s['max_complexity']} | "
-            f"Avg: {s['avg_complexity']} | >= {data['threshold']}: {s['above_threshold']}"
+            f"Avg: {s['avg_complexity']} | >= {data['threshold']}: {s['above_threshold']} | "
+            f"Max nesting: {s['max_nesting']} | Files: {s['file_count']}"
         ),
     ]
+    if data["ranked"]:
+        lines.append("Function hotspots:")
     if not data["ranked"]:
         lines.append("  (no functions found)")
     for idx, row in enumerate(data["ranked"], 1):
         flag = " [HIGH]" if row["complexity"] >= data["threshold"] else ""
         lines.append(
-            f"  {idx:>2}. score={row['complexity']:>2} | {row['file']}:{row['line']} "
+            f"  {idx:>2}. score={row['complexity']:>2} nest={row['nesting']} | {row['file']}:{row['line']} "
             f"{row['qualname']} ({row['lines']}L){flag}"
         )
+    if data["file_hotspots"]:
+        lines.append("File hotspots (aggregate complexity):")
+        for fh in data["file_hotspots"][:10]:
+            lines.append(
+                f"  - {fh['file']}: total={fh['total_complexity']} "
+                f"fns={fh['functions']} max={fh['max_complexity']} "
+                f"nest={fh['max_nesting']} high={fh['above_threshold']}"
+            )
     if data["errors"]:
         lines.append("Parse errors:")
         for err in data["errors"]:
@@ -1031,6 +1144,9 @@ def analyze_git_forensics(
             "last_touch": [],
             "commit_quality": {"score": 100.0, "total_commits": 0, "flagged_commits": []},
             "large_blobs": [],
+            "ownership": [],
+            "commit_cadence": {"by_weekday": {}, "by_hour": {}},
+            "extension_stats": [],
         }
 
     rev_spec = "HEAD"
@@ -1058,6 +1174,8 @@ def analyze_git_forensics(
     commit_count = 0
     flagged_commits: list[dict[str, Any]] = []
     cur_commit: dict[str, str] | None = None
+    by_weekday: Counter[str] = Counter()
+    by_hour: Counter[str] = Counter()
 
     for line in log_proc.stdout.splitlines():
         if line.startswith("@@@COMMIT@@@"):
@@ -1070,6 +1188,13 @@ def analyze_git_forensics(
             subject = parts[4] if len(parts) > 4 else ""
             cur_commit = {"sha": sha, "author": author, "email": email, "date": date, "subject": subject}
             commit_count += 1
+            if len(date) >= 13:
+                try:
+                    weekday = datetime.date.fromisoformat(date[:10]).strftime("%a")
+                    by_weekday[weekday] += 1
+                except ValueError:
+                    pass
+                by_hour[date[11:13]] += 1
 
             a_rec = author_stats.setdefault(author, {
                 "author": author,
@@ -1106,8 +1231,10 @@ def analyze_git_forensics(
                 "total_churn": 0,
                 "last_touch": cur_commit["date"],
                 "authors": set(),
+                "author_commits": Counter(),
             })
             f_rec["commits"] += 1
+            f_rec["author_commits"][cur_commit["author"]] += 1
             f_rec["added"] += added
             f_rec["deleted"] += deleted
             f_rec["total_churn"] += added + deleted
@@ -1133,6 +1260,30 @@ def analyze_git_forensics(
         for r in file_stats.values()
     ]
     churn_rows.sort(key=lambda r: (-r["total_churn"], -r["commits"], r["file"]))
+
+    ownership: list[dict[str, Any]] = []
+    for r in file_stats.values():
+        ranked_authors = sorted(r["author_commits"].items(), key=lambda x: (-x[1], x[0]))
+        if not ranked_authors:
+            continue
+        owner, owner_commits = ranked_authors[0]
+        share = round((owner_commits / r["commits"]) * 100.0, 2) if r["commits"] else 0.0
+        ownership.append({
+            "file": r["file"],
+            "owner": owner,
+            "owner_commits": owner_commits,
+            "total_commits": r["commits"],
+            "ownership_pct": share,
+        })
+    ownership.sort(key=lambda o: (-o["ownership_pct"], -o["total_commits"], o["file"]))
+
+    ext_counter: Counter[str] = Counter()
+    for r in file_stats.values():
+        suffix = Path(r["file"]).suffix.lower() or "<none>"
+        ext_counter[suffix] += 1
+    extension_stats = [
+        {"extension": ext, "files": count} for ext, count in sorted(ext_counter.items())
+    ]
 
     hot_files = sorted(churn_rows, key=lambda r: (-r["commits"], -r["total_churn"], r["file"]))[:top]
     last_touch = sorted(
@@ -1221,6 +1372,12 @@ def analyze_git_forensics(
             "flagged_commits": flagged_commits[:top],
         },
         "large_blobs": large_blobs,
+        "ownership": ownership[:top],
+        "commit_cadence": {
+            "by_weekday": dict(sorted(by_weekday.items())),
+            "by_hour": dict(sorted(by_hour.items())),
+        },
+        "extension_stats": extension_stats,
     }
 
 
@@ -1253,6 +1410,20 @@ def format_git_forensics(data: dict[str, Any]) -> str:
     lines.append("Largest git blobs:")
     for b in data["large_blobs"][:10]:
         lines.append(f"  - {b['bytes']:>9} B ({b['kb']:>7} KB) {b['oid']} {b['path']}")
+    if data.get("ownership"):
+        lines.append("File ownership (top author share):")
+        for o in data["ownership"][:10]:
+            lines.append(
+                f"  - {o['file']}: {o['owner']} {o['ownership_pct']}% "
+                f"({o['owner_commits']}/{o['total_commits']} commits)"
+            )
+    cadence = data.get("commit_cadence", {})
+    if cadence.get("by_weekday") or cadence.get("by_hour"):
+        lines.append(f"Commit cadence by weekday: {cadence.get('by_weekday', {})}")
+        lines.append(f"Commit cadence by hour (UTC offset from git): {cadence.get('by_hour', {})}")
+    if data.get("extension_stats"):
+        stats = ", ".join(f"{e['extension']}={e['files']}" for e in data["extension_stats"])
+        lines.append(f"Touched file extensions: {stats}")
     return "\n".join(lines)
 
 
@@ -1710,6 +1881,74 @@ def _parse_pytest_log_dict(file_path: Path) -> dict[str, Any]:
     }
 
 
+def _parse_git_trace2_text(text: str, file_path: Path) -> dict[str, Any]:
+    """Parse GIT_TRACE2 text lines and GIT_TRACE2_EVENT JSON lines."""
+    categories: Counter[str] = Counter()
+    commands: list[str] = []
+    errors: list[str] = []
+    events = 0
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict) or "event" not in obj:
+                continue
+            events += 1
+            ev = str(obj["event"])
+            categories[ev] += 1
+            data = obj.get("data")
+            if isinstance(data, dict):
+                argv = data.get("argv")
+                if isinstance(argv, list) and argv:
+                    commands.append(" ".join(str(x) for x in argv[:12]))
+            continue
+
+        if "trace2:" in line:
+            events += 1
+            body = line.split("trace2:", 1)[1].strip()
+            ev = body.split(":", 1)[0].strip()
+            categories[ev or "unknown"] += 1
+            if ev in ("child_start", "exec", "builtin"):
+                commands.append(body[:240])
+            if any(tok in body.lower() for tok in ("fatal:", "error:")):
+                errors.append(body[:300])
+            continue
+
+        m = _GIT_TRACE_RE.match(line)
+        if not m:
+            if any(tok in line.lower() for tok in ("fatal:", "error:")):
+                errors.append(line)
+            continue
+        msg = m.group("msg")
+        if not msg.startswith("trace2:"):
+            continue
+        events += 1
+        body = msg[len("trace2:"):].strip()
+        ev = body.split(":", 1)[0].strip()
+        categories[ev or "unknown"] += 1
+        if ev in ("child_start", "exec", "builtin"):
+            commands.append(body[:240])
+        if any(tok in body.lower() for tok in ("fatal:", "error:")):
+            errors.append(body[:300])
+
+    return {
+        "command": "trace-parse",
+        "kind": "git-trace2",
+        "file": str(file_path),
+        "total_lines": len(text.splitlines()),
+        "events": events,
+        "categories": dict(sorted(categories.items())),
+        "commands": commands[:50],
+        "errors": errors[:25],
+    }
+
+
 def analyze_trace_parse(file_path: Path, kind: str = "auto") -> dict[str, Any]:
     if not file_path.exists():
         raise FileNotFoundError(f"Trace file does not exist: {file_path}")
@@ -1725,11 +1964,18 @@ def analyze_trace_parse(file_path: Path, kind: str = "auto") -> dict[str, Any]:
             if file_path.suffix.lower() == ".xml" or head.startswith("<"):
                 chosen = "coverage-xml" if "<coverage" in head[:512] else "junit"
             else:
+                head_lines = head.splitlines()[:50]
                 has_git_trace = any(
                     _GIT_TRACE_RE.match(ln.strip()) or ln.strip().startswith("trace:")
-                    for ln in head.splitlines()[:30]
+                    for ln in head_lines
                 )
-                if has_git_trace:
+                has_git_trace2 = any(
+                    "trace2:" in ln or (ln.startswith("{") and '"event"' in ln)
+                    for ln in head_lines
+                )
+                if has_git_trace2:
+                    chosen = "git-trace2"
+                elif has_git_trace:
                     chosen = "git-trace"
                 elif (
                     file_path.name.lower().startswith("pytest")
@@ -1756,6 +2002,9 @@ def analyze_trace_parse(file_path: Path, kind: str = "auto") -> dict[str, Any]:
     if chosen == "git-trace":
         text = file_path.read_text(encoding="utf-8", errors="replace")
         return _parse_git_trace_text(text, file_path)
+    if chosen == "git-trace2":
+        text = file_path.read_text(encoding="utf-8", errors="replace")
+        return _parse_git_trace2_text(text, file_path)
     raise ValueError(f"Unsupported trace kind: {chosen}")
 
 
@@ -1768,6 +2017,15 @@ def format_trace_parse(data: dict[str, Any]) -> str:
             f"Span: {data['time_span']['first']} -> {data['time_span']['last']}"
         )
         lines.append(f"Categories: {data['categories'] or 'none'}")
+        for cmd in data["commands"][:15]:
+            lines.append(f"  cmd: {cmd}")
+        for err in data["errors"][:10]:
+            lines.append(f"  err: {err}")
+    elif kind == "git-trace2":
+        lines.append(
+            f"Lines: {data['total_lines']} | Trace2 events: {data['events']} | "
+            f"Categories: {data['categories'] or 'none'}"
+        )
         for cmd in data["commands"][:15]:
             lines.append(f"  cmd: {cmd}")
         for err in data["errors"][:10]:
@@ -2495,7 +2753,11 @@ def run_selftest() -> dict[str, Any]:
             "    return beta.helper(x)\n\n"
             "def unused_helper() -> None:\n"
             "    assert True\n"
-            "    eval('1+1')\n",
+            "    eval('1+1')\n"
+            "    import subprocess as sp\n"
+            "    sp.run(['echo', 'hi'], shell=True)\n"
+            "    getattr(sp, 'run')(['x'])\n"
+            "    __import__('json')\n",
             encoding="utf-8",
         )
         (pkg / "beta.py").write_text(
@@ -2533,6 +2795,35 @@ def run_selftest() -> dict[str, Any]:
             encoding="utf-8",
         )
 
+        git_trace2 = root / "git2.trace"
+        git_trace2.write_text(
+            '12:00:00.100000 1234.5678 run-command.c:100 trace2:child_start: [0,"git","status"]\n'
+            '{"event":"version","sid":"1234","time":"2026-12-01T12:00:00Z","data":{"exe":"git"}}\n'
+            '{"event":"exit","sid":"1234","time":"2026-12-01T12:00:01Z","data":{"code":0}}\n',
+            encoding="utf-8",
+        )
+
+        coverage_xml = root / "coverage.xml"
+        coverage_xml.write_text(
+            '<coverage line-rate="0.5" branch-rate="0.25" lines-covered="1" lines-valid="2" '
+            'branches-covered="1" branches-valid="4">\n'
+            '  <packages><package name="p"><classes>\n'
+            '    <class name="a.py" filename="pkg/a.py" line-rate="0.5" branch-rate="0.25">\n'
+            '      <lines><line number="1" hits="1"/><line number="2" hits="0"/></lines>\n'
+            '    </class>\n'
+            '  </classes></package></packages>\n'
+            '</coverage>\n',
+            encoding="utf-8",
+        )
+
+        pytest_log = root / "pytest.log"
+        pytest_log.write_text(
+            "2026-12-01T12:00:00 INFO collected 2 items\n"
+            "2026-12-01T12:00:01 WARNING DeprecationWarning: legacy config\n"
+            "FAILED tests/test_alpha.py::test_compute_score - AssertionError: bad\n",
+            encoding="utf-8",
+        )
+
         junit_xml = root / "junit.xml"
         junit_xml.write_text(
             '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -2559,15 +2850,20 @@ def run_selftest() -> dict[str, Any]:
 
         checks: list[tuple[str, list[str], str]] = [
             ("ast-summary", ["ast-summary", str(root), "--write-ops", "--repo", str(root)], "Flagged constructs:"),
-            ("complexity", ["complexity", str(pkg), "--write-ops", "--repo", str(root)], "compute_score"),
+            ("ast-summary:security", ["ast-summary", str(pkg / "alpha.py"), "--format", "json"], "shell=True"),
+            ("complexity", ["complexity", str(pkg), "--write-ops", "--repo", str(root)], "nest="),
             ("imports", ["imports", str(pkg), "--write-ops", "--repo", str(root)], "Cycles detected:"),
             ("deadcode", ["deadcode", str(root), "--write-ops", "--repo", str(root)], "unused_helper"),
-            ("git-forensics", ["git-forensics", "--repo", str(root), "--write-ops"], "Bus factor"),
+            ("git-forensics", ["git-forensics", "--repo", str(root), "--write-ops"], "File ownership"),
             ("bisect-plan", ["bisect-plan", "v0.1.0", "HEAD", "--repo", str(root), "--write-ops"], "git -C"),
             ("trace-parse:git", ["trace-parse", str(git_trace), "--write-ops", "--repo", str(root)], "built-in: git status"),
+            ("trace-parse:git2", ["trace-parse", str(git_trace2), "--repo", str(root)], "Trace2 events:"),
             ("trace-parse:junit", ["trace-parse", str(junit_xml), "--write-ops", "--repo", str(root)], "junit-xml"),
             ("trace-parse:pw", ["trace-parse", str(pw_zip), "--write-ops", "--repo", str(root)], "playwright-zip"),
+            ("trace-parse:coverage", ["trace-parse", str(coverage_xml), "--repo", str(root)], "coverage-xml"),
+            ("trace-parse:log", ["trace-parse", str(pytest_log), "--repo", str(root)], "pytest-log"),
             ("error-triage", ["error-triage", str(junit_xml), "--write-ops", "--repo", str(root)], "AssertionError"),
+            ("error-triage:log", ["error-triage", str(pytest_log), "--repo", str(root)], "DeprecationWarning"),
             ("diff-impact", ["diff-impact", "v0.1.0", "--repo", str(root), "--write-ops"], "test_alpha.py"),
             ("offline-audit", ["offline-audit", str(root), "--write-ops", "--repo", str(root)], "Offline Readiness Audit:"),
             ("env-diag", ["env-diag", "--repo", str(root), "--write-ops"], "Env Diagnostics:"),
@@ -2718,7 +3014,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("file", help="Trace or log file path.")
     p_tr.add_argument(
         "--kind",
-        choices=("auto", "git-trace", "junit", "playwright-zip", "coverage-xml", "pytest-log"),
+        choices=(
+            "auto", "git-trace", "git-trace2", "junit",
+            "playwright-zip", "coverage-xml", "pytest-log",
+        ),
         default="auto",
     )
 

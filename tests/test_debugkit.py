@@ -386,6 +386,98 @@ def test_ast_summary_alias_tracking(tmp_path: Path):
     assert any("-> builtins.eval" in f["detail"] for f in eval_calls)
 
 
+def test_ast_summary_security_flags(tmp_path: Path):
+    src = tmp_path / "risky.py"
+    src.write_text(
+        "import subprocess as sp\n"
+        "from os import system as sh\n"
+        "def risky():\n"
+        "    sp.run(['echo'], shell=True)\n"
+        "    sh('echo hi')\n"
+        "    os.system('ls')\n"
+        "    getattr(sp, 'run')(['x'])\n"
+        "    __import__('json')\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["ast-summary", str(src), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    kinds = data["flag_counts"]
+    assert "subprocess" in kinds
+    assert kinds.get("shell=True", 0) >= 1
+    assert kinds.get("shell", 0) >= 2, kinds
+    assert kinds.get("dynamic_call", 0) >= 1
+    assert kinds.get("dynamic_import", 0) >= 1
+
+
+def test_complexity_nesting_and_file_hotspots(tmp_path: Path):
+    a = tmp_path / "a.py"
+    a.write_text(
+        "def flat():\n    return 1\n\n"
+        "def deep(x):\n"
+        "    if x:\n"
+        "        for i in range(x):\n"
+        "            with open('f') as f:\n"
+        "                while i > 0:\n"
+        "                    i -= 1\n",
+        encoding="utf-8",
+    )
+    b = tmp_path / "b.py"
+    b.write_text("def tiny():\n    return 2\n", encoding="utf-8")
+    proc = _run_cli(["complexity", str(tmp_path), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    by_name = {e["qualname"]: e for e in data["ranked"]}
+    assert by_name["deep"]["nesting"] >= 3, by_name["deep"]
+    assert by_name["flat"]["nesting"] == 0
+    assert data["summary"]["max_nesting"] >= 3
+    assert data["file_hotspots"][0]["file"] == "a.py"
+    assert data["file_hotspots"][0]["total_complexity"] > data["file_hotspots"][1]["total_complexity"]
+
+    txt = _run_cli(["complexity", str(tmp_path)])
+    assert "nest=" in txt.stdout
+    assert "File hotspots" in txt.stdout
+
+
+def test_git_forensics_ownership_cadence_extensions(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    f = repo / "main.py"
+    f.write_text("x = 1\n", encoding="utf-8")
+    (repo / "notes.md").write_text("# notes\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial commit", check=True)
+
+    proc = _run_cli(["git-forensics", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["ownership"], "ownership summary must be present"
+    assert data["ownership"][0]["owner"] == "Test User"
+    assert data["ownership"][0]["ownership_pct"] == 100.0
+    assert data["commit_cadence"]["by_weekday"], data["commit_cadence"]
+    assert any(e["extension"] == ".py" for e in data["extension_stats"])
+    assert any(e["extension"] == ".md" for e in data["extension_stats"])
+
+
+def test_trace_parse_git_trace2(tmp_path: Path):
+    trace = tmp_path / "git2.trace"
+    trace.write_text(
+        "12:00:00.100000 1234.5678 run-command.c:100 trace2:child_start: [0,\"git\",\"status\"]\n"
+        '{"event":"version","sid":"1234","time":"2026-12-01T12:00:00Z","data":{"exe":"git"}}\n'
+        '{"event":"exit","sid":"1234","time":"2026-12-01T12:00:01Z","data":{"code":0}}\n',
+        encoding="utf-8",
+    )
+    proc = _run_cli(["trace-parse", str(trace), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["kind"] == "git-trace2"
+    assert data["events"] == 3
+    assert "child_start" in data["categories"]
+    assert "version" in data["categories"]
+    assert "exit" in data["categories"]
+
+
 def test_trace_parse_coverage_xml_and_pytest_log(tmp_path: Path):
     coverage = tmp_path / "coverage.xml"
     coverage.write_text(
@@ -555,6 +647,10 @@ def _run_standalone() -> int:
         test_ast_summary_alias_tracking,
         test_trace_parse_coverage_xml_and_pytest_log,
         test_diff_impact_reexports_and_fixture_injection,
+        test_ast_summary_security_flags,
+        test_complexity_nesting_and_file_hotspots,
+        test_git_forensics_ownership_cadence_extensions,
+        test_trace_parse_git_trace2,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
