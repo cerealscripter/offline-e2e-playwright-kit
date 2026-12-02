@@ -522,3 +522,27 @@ Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/dat
 **Notes:** numerous transient test failures during concurrent BUILD edits were reproduced and re-run to green in the same round (no residual defect). In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_debugkit.py`, `tests/test_gen_cola_config.py`, `tools/debugkit.py`, `tools/gen_cola_config.py` — all compiled and passed at final HEAD.
 
 **NEXT:** round 21 — re-run battery; confirm in-flight edits landed; re-check 57/57, 48/165, 79/66 tests + 30/30 selftest, bootstrap(6), summary(6)+strict, manifest, git sync. Stop only on explicit human STOP.
+
+---
+
+# ROUND 21 SNAPSHOT — 2026-12-01 (HEAD b1b5291 -> 2b36460, in-flight edits)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report (audit JSONs only under `$env:TEMP\opencode`).
+
+| Check | Result | Exact command + output excerpt |
+|-------|--------|--------------------------------|
+| 21-1 DIRNAME | PASS | `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` |
+| 21-2 gitconfigs + 57/57 | PASS | `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shorts=0 dupnames=0 dupshorts=0 bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shorts=48 dupnames=0 dupshorts=0 bad=0 inline=0`; `TOTAL_CMDS=57 PYTHON_ONLY=57 SHELL_HITS=0` |
+| 21-3 py_compile | PASS | `PY_COMPILE_TOTAL=27 FAILS=0` |
+| 21-4 standalone tests + selftest | PASS (transient resolved) | gen `ALL 83 TESTS PASSED RC=0`; debugkit first run `68/69` (`test_diff_impact_test_churn_ranking: CalledProcessError ... git commit ... 'test: hot churn 0'`), re-run -> `Summary: 69/69 passed, 0 failed RC=0`; selftest `30/30 PASS, 0 FAIL RC=0` |
+| 21-5 audits | PASS | verify `48 tools, 165 keys` RC=0; prompts `0 violations (5 argprompt, 2 revprompt)` RC=0; drift `0 entries` RC=0; checksum `48 tools, 165 keys` RC=0 |
+| 21-6 bootstrap (6) + report-summary (6) | PASS | `--bootstrap-reports $env:TEMP\opencode\cola-audit-r21 --clean-audit-dir` -> `BOOT_RC=0`, `ARTIFACTS=6`; `--report-summary` -> 6 PASS incl. `emitted PASS missing (allowed)`, `SUM_RC=0` |
+| 21-7 summary-strict | PASS | emitted snapshot + checksum refresh -> 6 PASS incl. `emitted PASS 48 tools, digest ok`, `STRICT_RC=0` |
+| 21-8 --verify-all (new) | PASS | `py -3 tools/gen_cola_config.py --verify-all --bootstrap-reports $env:TEMP\opencode\cola-verifyall-r21 --output <repo>\cola-tools.gitconfig --repo-root <repo>` -> bootstrap listing, `VERIFYALL_RC=0` |
+| 21-9 checksum / XLSX / bundle | PASS | `MANIFEST entries=9 MISMATCHES=[]`; `SHA256SUMS_MATCH=True`; `SETUP.xlsx testzip=None sheets=8` (both); `BUNDLE testzip=None entries=13` |
+| 21-10 pytest collection | BLOCKED | `py -3 -m pytest --collect-only -q` -> `No module named pytest` (host env) |
+| 21-11 git sync | PASS | `AHEAD_BEHIND= 0 0`, remote `cerealscripter/offline-e2e-playwright-kit`; no push by verifier |
+
+**Notes:** no residual defects; one transient debugkit fixture failure resolved on re-run (69/69). New one-command gate `--verify-all` confirmed RC=0. In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_gen_cola_config.py`, `tools/gen_cola_config.py` — compiled and passed. Residual P2: pytest unavailable; BOM in `tests/test_gen_cola_config.py`.
+
+**NEXT:** round 22 — re-run battery incl. `--verify-all`; confirm in-flight edits landed; re-check 57/57, 48/165, 83/69 tests + 30/30 selftest, bootstrap(6), summary(6)+strict, manifest, git sync. Stop only on explicit human STOP.
