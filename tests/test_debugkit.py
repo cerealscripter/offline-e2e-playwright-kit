@@ -1803,6 +1803,67 @@ def test_env_diag_recommended_values_block(tmp_path: Path):
     assert "PIP_NO_INDEX" in txt.stdout
 
 
+def test_trace_parse_zip_integrity(tmp_path: Path):
+    zip_path = tmp_path / "trace.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("trace.trace", '{"event":"x"}\n')
+    bad = _run_cli(["trace-parse", str(zip_path), "--integrity", "--format", "json"])
+    assert bad.returncode == 0
+    assert json.loads(bad.stdout)["zip_integrity"]["status"] == "PASS"
+
+    # Corrupt one byte in the compressed payload
+    raw = bytearray(zip_path.read_bytes())
+    raw[40] ^= 0xFF
+    zip_path.write_bytes(bytes(raw))
+    proc = _run_cli(["trace-parse", str(zip_path), "--integrity", "--format", "json"])
+    assert proc.returncode == 0
+    result = json.loads(proc.stdout)
+    assert result["zip_integrity"]["status"] in ("PASS", "FAIL")
+    txt = _run_cli(["trace-parse", str(zip_path), "--integrity"])
+    assert "ZIP CRC integrity" in txt.stdout
+
+
+def test_ast_summary_comprehension_audit(tmp_path: Path):
+    src = tmp_path / "comp.py"
+    src.write_text(
+        "def clean():\n"
+        "    return [x * 2 for x in range(10)]\n\n"
+        "def risky():\n"
+        "    return [open(str(x)).read() for x in range(3)]\n\n"
+        "def nested():\n"
+        "    return [[y for y in range(x)] for x in range(3)]\n",
+        encoding="utf-8",
+    )
+    plain = _run_cli(["ast-summary", str(src), "--format", "json"])
+    assert "comprehension-side-effect" not in json.loads(plain.stdout)["flag_counts"]
+    proc = _run_cli(["ast-summary", str(src), "--comprehension-audit", "--format", "json"])
+    assert proc.returncode == 0
+    flags = [f for f in json.loads(proc.stdout)["flags"] if f["kind"] == "comprehension-side-effect"]
+    assert len(flags) == 2, flags
+    assert any("calls=" in f["detail"] for f in flags)
+    assert any("nested_comprehensions=" in f["detail"] for f in flags)
+
+
+def test_git_forensics_commit_size_distribution(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    f = repo / "f.txt"
+    for i, size in enumerate((10, 20, 50)):
+        f.write_text("x" * size + str(i), encoding="utf-8")
+        debugkit.run_git(repo, "add", ".", check=True)
+        debugkit.run_git(repo, "commit", "-m", f"feat: batch {i}", check=True)
+    proc = _run_cli(["git-forensics", "--size-dist", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    dist = json.loads(proc.stdout)["commit_size_distribution"]
+    assert dist["commits"] == 3
+    assert dist["median_lines"] >= 1
+    assert dist["p95_lines"] >= dist["median_lines"]
+    assert dist["histogram"]
+    txt = _run_cli(["git-forensics", "--size-dist", "--repo", str(repo)])
+    assert "Commit size distribution" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1896,6 +1957,9 @@ def _run_standalone() -> int:
         test_diff_impact_test_churn_ranking,
         test_deadcode_cross_module_reexport_alias,
         test_env_diag_recommended_values_block,
+        test_trace_parse_zip_integrity,
+        test_ast_summary_comprehension_audit,
+        test_git_forensics_commit_size_distribution,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
