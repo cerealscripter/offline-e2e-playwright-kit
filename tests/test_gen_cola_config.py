@@ -482,6 +482,42 @@ def test_shortcut_count_equals_tool_count() -> None:
     assert len({gcg.normalize_shortcut(s) for s in shortcuts}) == len(specs)
 
 
+def test_prompt_token_validation_and_list_actions_cli(tmp_path: Path) -> None:
+    # argprompt/revprompt on debugkit actions must be passed through to the CLI
+    for spec in gcg.default_manifest():
+        if spec.module != "debugkit":
+            continue
+        if spec.argprompt is not None:
+            assert any("$ARGS" in a for a in spec.extra_args), f"{spec.name}: missing $ARGS token"
+        if spec.revprompt is not None:
+            assert any("$REVISION" in a for a in spec.extra_args), f"{spec.name}: missing $REVISION token"
+
+    try:
+        gcg.validate_manifest([
+            gcg.ToolSpec(
+                "Debug/Git/Broken Prompt",
+                "debugkit",
+                "git-forensics",
+                argprompt="Base ref",
+            )
+        ])
+        raise AssertionError("Expected prompt-token validation failure")
+    except ValueError as exc:
+        assert "$ARGS" in str(exc)
+
+    listing = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"), "--list-actions"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    lines = [line for line in listing.stdout.splitlines() if line.strip()]
+    assert len(lines) == 48
+    assert all(line.count("\t") == 2 for line in lines)
+
+
 def _run_standalone() -> int:
     tests = [
         obj

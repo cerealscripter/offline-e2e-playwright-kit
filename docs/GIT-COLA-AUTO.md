@@ -30,6 +30,12 @@ Apply globally (forward-slash path, no duplicates):
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --install --apply --json
 ```
 
+### List all generated actions (name + target)
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --list-actions
+```
+
 ### Verify installed `Debug/*` actions in global config
 
 ```powershell
@@ -117,6 +123,8 @@ Git Cola's `cola/cmds.py` `RunConfigAction.do` **unsets stale `ARGS`/`DIRNAME`/`
 - Bare `#` in an unquoted `.gitconfig` value starts a comment and truncates the rest of the line.
 - `tools/gen_cola_config.py` always emits `cmd = "..."` with `\` escaped as `\\` and `"` escaped as `\"`, and quotes any other field containing `#`, `;`, `"`, `\`, or leading/trailing whitespace.
 - Verification uses `git config --file <path> --list` (not an internal parser) to guarantee Git itself reads back every key and value verbatim.
+- `--strict` additionally imports/introspects `tools/debugkit.py` and `tools/cola_bridge.py` and fails with an explicit list of any `cmd` subcommand missing from either parser.
+- Manifest validation rejects `debugkit` actions that declare `argprompt`/`revprompt` without a `"$ARGS"`/`"$REVISION"` token in `extra_args` (the bridge reads those env vars itself, so `cola_bridge` actions are exempt).
 
 ---
 

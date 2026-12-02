@@ -688,6 +688,22 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
                     f"(already used by {seen_shortcuts[norm]!r})"
                 )
             seen_shortcuts[norm] = spec.name
+        # debugkit.py does not read Git Cola env vars itself: prompt-driven actions
+        # must pass the injected value through an explicit "$ARGS"/"$REVISION" token.
+        # cola_bridge.py reads os.environ directly, so it is exempt.
+        if spec.module == "debugkit":
+            checks = (
+                ("argprompt", "$ARGS"),
+                ("revprompt", "$REVISION"),
+            )
+            for attr, token in checks:
+                if getattr(spec, attr) is not None and not any(
+                    token in arg for arg in spec.extra_args
+                ):
+                    raise ValueError(
+                        f"Tool {spec.name!r} has {attr} but no {token!r} token in extra_args; "
+                        "debugkit cannot read Git Cola env vars on its own"
+                    )
     return items
 
 
@@ -1035,6 +1051,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="Actually mutate git config for --install/--uninstall")
     ap.add_argument("--global-config-file", type=Path, default=None, help="Override target gitconfig file for --install/--uninstall")
     ap.add_argument("--dump-manifest", action="store_true", help="Print manifest JSON and exit")
+    ap.add_argument("--list-actions", action="store_true", help="Print one line per action (name + module.subcommand) and exit")
     ap.add_argument("--json", action="store_true", help="Emit summary as JSON")
     args = ap.parse_args(argv)
 
@@ -1046,6 +1063,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dump_manifest:
         print(json.dumps([s.to_dict() for s in specs], indent=2))
+        return 0
+
+    if args.list_actions:
+        listing = [
+            {"name": s.name, "target": f"{s.module}.{s.subcommand}", "shortcut": s.shortcut}
+            for s in specs
+        ]
+        if args.json:
+            print(json.dumps(listing, indent=2))
+        else:
+            for row in listing:
+                print(f"{row['name']}\t{row['target']}\t{row['shortcut'] or '-'}")
         return 0
 
     apply_changes = bool(args.apply and not args.dry_run)
