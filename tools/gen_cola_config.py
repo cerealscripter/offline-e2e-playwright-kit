@@ -838,11 +838,14 @@ def bootstrap_reports(
     if not drift["ok"]:
         errors.append(f"drift: {drift['total_drift']} entries")
 
+    modules_path = report_dir / "cola-modules.json"
+    write_json_artifact(modules_path, list_modules(repo_root))
+
     checksum = write_checksum_manifest(report_dir)
     return {
         "ok": not errors,
         "dir": str(report_dir),
-        "artifacts": [p.name for p in [*paths.values(), checksum]],
+        "artifacts": [p.name for p in [*paths.values(), modules_path, checksum]],
         "errors": errors,
     }
 

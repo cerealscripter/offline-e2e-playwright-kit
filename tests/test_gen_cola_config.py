@@ -519,7 +519,7 @@ def test_bootstrap_portable_token_produces_artifacts(tmp_path: Path) -> None:
     assert payload["ok"] is True
     assert set(payload["artifacts"]) == {
         "cola-manifest-snapshot.json", "cola-verify.json", "cola-prompts.json",
-        "cola-drift.json", "SHA256SUMS.txt",
+        "cola-drift.json", "cola-modules.json", "SHA256SUMS.txt",
     }
     verify = json.loads((report_dir / "cola-verify.json").read_text(encoding="utf-8"))
     assert verify["ok"] is True
@@ -631,6 +631,34 @@ def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
     assert summary.stdout.count("PASS") == 4
 
 
+def test_bootstrap_writes_modules_json(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir), "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    modules_file = report_dir / "cola-modules.json"
+    assert modules_file.is_file()
+    rows = json.loads(modules_file.read_text(encoding="utf-8"))
+    assert {row["module"] for row in rows} == set(gcg.MODULE_FILES)
+    assert all(row["exists"] is True for row in rows)
+
+
+def test_bootstrap_checksum_covers_modules_json(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--bootstrap-reports", str(report_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    lines = (report_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+    digests = {name: digest for digest, name in (line.split("  ", 1) for line in lines)}
+    modules_file = report_dir / "cola-modules.json"
+    assert digests["cola-modules.json"] == hashlib.sha256(modules_file.read_bytes()).hexdigest()
+    assert len(digests) == 5
+
+
 def test_bootstrap_reports_creates_all_artifacts(tmp_path: Path) -> None:
     proc = subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
@@ -644,6 +672,7 @@ def test_bootstrap_reports_creates_all_artifacts(tmp_path: Path) -> None:
         "cola-verify.json",
         "cola-prompts.json",
         "cola-drift.json",
+        "cola-modules.json",
         "SHA256SUMS.txt",
     }
     assert set(payload["artifacts"]) == expected

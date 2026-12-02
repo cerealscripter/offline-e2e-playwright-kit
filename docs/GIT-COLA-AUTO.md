@@ -72,13 +72,13 @@ Stale-snapshot detection: `SHA256SUMS.txt` pins the exact bytes of `cola-manifes
 
 ### Fresh-checkout prelude (`--bootstrap-reports`)
 
-On a fresh checkout (or after deleting `artifacts/`), `--report-summary` has no inputs until the audit reports are generated. Run this first — it executes verify+strict, check-prompts, diff-manifest, and checksum generation in one local-only call into a directory:
+On a fresh checkout (or after deleting `artifacts/`), `--report-summary` has no inputs until the audit reports are generated. Run this first — it executes verify+strict, check-prompts, diff-manifest, module registry inspection, and checksum generation in one local-only call into six artifacts (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json`, `cola-modules.json`, `SHA256SUMS.txt`):
 
 ```powershell
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --bootstrap-reports "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json
 ```
 
-`--report-summary` requires these fresh artifacts; if any report is missing or stale it fails with `FAIL` and exit code 1. Re-run `--bootstrap-reports` after changing the manifest, generator, or sibling tools.
+`--report-summary` requires the four audit/snapshot artifacts; it ignores `cola-modules.json` gracefully but `SHA256SUMS.txt` does cover it. Re-run `--bootstrap-reports` after changing the manifest, generator, module registry, or sibling tools.
 
 `--bootstrap-reports` honors `--output` (custom config path), `--python-path` (interpreter token), and `--portable-token` (external portable config token; rematerialized to `--repo-root` in memory), so the same prelude works for VM/container artifacts. Example:
 
