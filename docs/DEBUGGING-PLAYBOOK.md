@@ -332,6 +332,33 @@ cd mega-guide/dist && sha256sum -c SHA256SUMS.txt
 
 ---
 
+## Quick Jump by Symptom
+
+| Emergency Symptom | Jump To |
+| --- | --- |
+| Transfer might be corrupted or dirty | [Phase 1](#phase-1--clone--verify-integrity) |
+| `pip install` tries PyPI / `playwright` tries CDN | [Phase 2](#phase-2--wheel-stage--offline-venv-install) |
+| Chrome won't launch or crashes as root | [Phase 3](#phase-3--baseline-e2e--browser-health) |
+| Unfamiliar codebase — need routes & structure fast | [Phase 4](#phase-4--repo-scan--route-discovery) |
+| Suspect syntax error, circular import, or huge function | [Phase 5](#phase-5--ast-imports--complexity-scan-pure-stdlib) |
+| Worked yesterday, broken today — find culprit commit | [Phase 6](#phase-6--git-forensics) |
+| PR/branch changed 15 files — what routes are affected? | [Phase 7](#phase-7--diff-impact-mapping) |
+| Need to inspect trace ZIP, console errors, or slow pages | [Phase 8](#phase-8--failure-triage) |
+
+---
+
+## Exit Code Reference (`pytest` & `e2e_audit.py`)
+
+| Code | Meaning | Typical Action |
+| --- | --- | --- |
+| `0` | All collected tests passed | Proceed to [Phase 11](#phase-11--report--local-review) |
+| `1` | Tests collected and ran, at least one failed | Inspect `artifacts/e2e-audit.json` & `artifacts/trace-*.zip` ([Phase 8](#phase-8--failure-triage)) |
+| `2` | Interrupted or internal error (e.g. missing `e2e_audit.py` / syntax error) | Run Phase 5 `compileall` and check `artifacts/pytest.log` |
+| `4` | CLI usage or `pyproject.toml` config error (`--strict-config` / `--strict-markers`) | Fix typo in marker or CLI flag |
+| `5` | Zero tests collected | Check `--repo-root`, `-k` expression, or `test_*.py` naming |
+
+---
+
 ## Next References
 
 - [README.md](../README.md) — Hub overview, Quick Start, and repo map.

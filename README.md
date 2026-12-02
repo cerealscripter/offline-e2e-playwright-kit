@@ -49,7 +49,7 @@ PIP_NO_INDEX=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 python3 -m pip install --no-in
 python3 tools/e2e_audit.py --base HEAD~1 --base-url http://127.0.0.1:4173
 ```
 
-> Prefer the full VM bootstrap script? Run `bash scripts/setup_offline.sh` inside the target VM after copying `/opt/wheels` and the repo.
+> Prefer the full VM bootstrap script? Run `bash scripts/setup_offline.sh` inside the target VM after copying `/opt/wheels` and the repo, or use optional host shortcuts in [Makefile](Makefile) (`make help`).
 
 ---
 
@@ -80,6 +80,7 @@ playwright-offline-e2e/
 ├── pyproject.toml                   # Pytest defaults, markers, coverage, self-contained HTML/JUnit
 ├── requirements.txt                 # Pinned Python dependencies for offline wheel staging
 ├── Dockerfile                       # Low-footprint offline image (staged wheels + Chrome for Testing)
+├── Makefile                         # Optional host convenience targets (VM runtime remains Python-only)
 ├── cola-e2e.gitconfig               # Git Cola custom actions (Actions > E2E > ...)
 ├── scripts/
 │   └── setup_offline.sh             # Airgapped VM venv + wheel install + audit bootstrap
