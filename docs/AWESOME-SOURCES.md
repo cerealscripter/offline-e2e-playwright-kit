@@ -51,6 +51,8 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Chromium Command Line Switches** | https://peter.sh/experiments/chromium-command-line-switches/ | Comprehensive reference for flags like `--host-resolver-rules` and `--disable-background-networking`. | Public Reference |
 | **W3C WebDriver BiDi** | https://w3c.github.io/webdriver-bidi/ | Emerging bidirectional browser automation standard complementing CDP. | W3C Software/Document License |
 | **Chromium NetLog Viewer & net-export** | https://www.chromium.org/developers/design-documents/network-stack/netlog/ | Captures and inspects Chrome DNS/socket/route events offline to verify zero-WAN isolation. | BSD-3-Clause |
+| **Perfetto Trace Viewer (Chrome Tracing)** | https://perfetto.dev/docs/quickstart/chrome-tracing | Analyzes Chromium/Playwright `trace.json` CPU, rendering, and network timelines offline. | Apache-2.0 |
+| **Chrome Trace Event Format Spec** | https://docs.google.com/document/d/1CvAClvFfyA5R-PhYUmn5OOQtYMH4h6I0nSsKchNAySU | Canonical JSON Event Format specification behind Chromium `about://tracing` timelines. | Public Design Doc |
 
 ---
 
@@ -85,6 +87,10 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Python `bdb` Debugger Framework** | https://docs.python.org/3/library/bdb.html | Stdlib debugger base supporting custom line/call tracers in airgapped VMs. | PSF-2.0 |
 | **Tach** | https://github.com/gauge-sh/tach | Fast dependency and module-boundary analyzer enforcing clean Python package layers offline. | MIT |
 | **Pylint** | https://pylint.readthedocs.io/ | Deep AST and control-flow static analyzer catching dead variables, bad signatures, and code smells. | GPL-2.0 |
+| **ipdb** | https://github.com/gotcha/ipdb | IPython-powered interactive debugger (`pytest --pdbcls=IPython.terminal.debugger:Pdb`) for triage. | BSD-3-Clause |
+| **pudb** | https://documen.tician.de/pudb/ | Full-screen console visual Python debugger that works over plain SSH with zero GUI. | MIT |
+| **scc (Sloc, Cloc and Code)** | https://github.com/boyter/scc | Single-binary offline LOC, comment, and complexity estimator across unfamiliar repositories. | MIT |
+| **Pydantic** | https://docs.pydantic.dev/ | Static type-checked runtime config validation and JSON Schema export for structured manifests. | MIT |
 
 ---
 
@@ -102,6 +108,9 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Gitleaks** | https://github.com/gitleaks/gitleaks | Single-binary secret scanner to ensure test fixtures and artifacts contain zero credentials. | MIT |
 | **git-filter-repo** | https://github.com/newren/git-filter-repo | Fast, safe git history analyzer and rewriting tool for inspecting or stripping oversized blobs. | MIT |
 | **pre-commit** | https://pre-commit.com/ | Local-only cached git hook framework for enforcing offline formatting and smoke gates pre-push. | MIT |
+| **Git of Theseus** | https://github.com/erikbern/git-of-theseus | Software archaeology tool plotting codebase survival curves and commit half-life from `.git`. | Apache-2.0 |
+| **Pro Git — Git Internals** | https://git-scm.com/book/en/v2/Git-Internals-Plumbing-and-Porcelain | Authoritative reference on git blobs, trees, packfiles, and `.git` plumbing layout. | CC-BY-NC-SA-3.0 |
+| **Git `git-rev-parse` Plumbing** | https://git-scm.com/docs/git-rev-parse | Resolves `.git` paths (`--git-path cola-ops`), repo roots, and revision ranges in scripts. | GPL-2.0 |
 
 ---
 
@@ -126,6 +135,8 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Python `zipfile` Stdlib Docs** | https://docs.python.org/3/library/zipfile.html | Zero-dependency ZIP archive reader/writer powering both `build_xlsx.py` and `pipeline.py` bundles. | PSF-2.0 |
 | **Python `xml.etree.ElementTree`** | https://docs.python.org/3/library/xml.etree.elementtree.html | Stdlib XML parser used by `e2e_audit.py` for JUnit XML and `test_repo_scan.py` for `sitemap.xml`. | PSF-2.0 |
 | **openpyxl Documentation** | https://openpyxl.readthedocs.io/ | Reference Python `.xlsx` library (for connected hosts, contrasted with this kit's pure-stdlib writer). | MIT |
+| **XlsxWriter** | https://xlsxwriter.readthedocs.io/ | Pure-Python feature-rich `.xlsx` generator when formatting beyond stdlib `build_xlsx.py` is required. | BSD-2-Clause |
+| **python-calamine** | https://github.com/dimastbk/python-calamine | Fast Rust-backed `.xlsx`/`.ods` reader for ingesting large offline spreadsheet config workbooks. | MIT |
 
 ---
 
@@ -142,6 +153,9 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **pytest-benchmark** | https://pytest-benchmark.readthedocs.io/ | Micro-benchmark plugin for tracking timing regressions across offline commits with JSON export. | BSD-2-Clause |
 | **Zeal Offline Docset Browser** | https://zealdocs.org/ | Airgap-friendly offline docset viewer for consulting Python, Playwright, and HTTP docs with zero WAN. | GPL-3.0 |
 | **pip-audit** | https://pypi.org/project/pip-audit/ | Audits Python wheels against a pre-staged vulnerability DB snapshot prior to airgap transfer. | Apache-2.0 |
+| **CycloneDX Python** | https://cyclonedx-python-library.readthedocs.io/ | Generates offline SBOMs (JSON/XML) for staged wheel inventories prior to airgap transfer. | Apache-2.0 |
+| **Syft** | https://github.com/anchore/syft | Single-binary SBOM generator for offline container images, wheel directories, and Linux rootfs. | Apache-2.0 |
+| **pip-licenses** | https://github.com/raimon49/pip-licenses | Exports deterministic license compliance tables for all wheels installed in an airgapped venv. | MIT |
 
 ---
 
@@ -155,3 +169,4 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Keep a Changelog (v1.1.0)** | https://keepachangelog.com/en/1.1.0/ | Format followed by `CHANGELOG.md` for human-readable release history. | MIT |
 | **Semantic Versioning (v2.0.0)** | https://semver.org/spec/v2.0.0.html | Versioning contract used for kit releases and migration bundle manifests. | CC-BY-3.0 |
 | **Conventional Commits (v1.0.0)** | https://www.conventionalcommits.org/en/v1.0.0/ | Commit message standard (`feat:`, `fix:`, `docs:`, `test:`) enforced in `CONTRIBUTING.md`. | CC-BY-3.0 |
+| **JSON Schema Specification** | https://json-schema.org/specification | Open schema contract for validating `repo-structure.json`, `e2e-audit.json`, and `manifest.json`. | Academic / BSD-style |

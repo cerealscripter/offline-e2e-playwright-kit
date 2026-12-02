@@ -449,7 +449,7 @@ python3 tools/debugkit.py bisect-plan --good GOOD_SHA --bad HEAD
 ## Next References
 
 - [README.md](../README.md) — Hub overview, Quick Start, and repo map.
-- [docs/AWESOME-SOURCES.md](AWESOME-SOURCES.md) — 83 curated external tools & specs.
+- [docs/AWESOME-SOURCES.md](AWESOME-SOURCES.md) — 98 curated external tools & specs.
 - [docs/GIT-COLA-AUTOMATION.md](GIT-COLA-AUTOMATION.md) — Launch any of Phases 3, 6, 7, 10, or 11 from Git Cola's `Actions > E2E` menu.
 - [docs/GIT-COLA-AUTO.md](GIT-COLA-AUTO.md) & [tools/gen_cola_config.py](../tools/gen_cola_config.py) — 46 auto-generated `Debug/*` Git Cola actions ([cola-tools.gitconfig](../cola-tools.gitconfig)).
 - [tools/debugkit.py](../tools/debugkit.py) & [tests/test_debugkit.py](../tests/test_debugkit.py) — Pure-stdlib AST, complexity, import, forensics & JUnit triage toolkit.
