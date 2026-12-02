@@ -54,6 +54,14 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 
 Sorted by tool name with keys `name`, `subcommand`, `module`, `shortcut`, `flags` (booleans `needsfile`/`background`/`confirm`/`noconsole`/`norescan`/`revunmerged`). Two runs are byte-identical, suitable for CI diffing.
 
+Chain snapshot emission, stale-file cleanup, and checksum generation in one audit dir (single PowerShell line, local-only):
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --emit-manifest "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-manifest-snapshot.json" --checksum-manifest --clean-audit-dir
+```
+
+Stale-snapshot detection: `SHA256SUMS.txt` pins the exact bytes of `cola-manifest-snapshot.json`. If a manifest/tool change is not re-emitted, the digest recorded in `SHA256SUMS.txt` will no longer match the on-disk snapshot — re-emit and regenerate the checksum after every generator/manifest change; do not treat an old `SHA256SUMS.txt` as valid just because it exists.
+
 ### Audit prompt/token consistency (`--check-prompts`)
 
 ```powershell

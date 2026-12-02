@@ -461,6 +461,58 @@ def test_emit_manifest_deterministic_ordering(tmp_path: Path) -> None:
     assert len(rows) == 48
 
 
+def test_emit_manifest_checksum_chain(tmp_path: Path) -> None:
+    stale = tmp_path / "old-report.json"
+    stale.write_text('{"stale": true}', encoding="utf-8")
+    snapshot = tmp_path / "cola-manifest-snapshot.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--emit-manifest",
+            str(snapshot),
+            "--checksum-manifest",
+            "--clean-audit-dir",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    assert not stale.exists()
+    assert "cleaned 1 stale audit file(s)" in proc.stdout
+    lines = (tmp_path / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+    expected = f"{hashlib.sha256(snapshot.read_bytes()).hexdigest()}  cola-manifest-snapshot.json"
+    assert lines == [expected]
+    assert len(json.loads(snapshot.read_text(encoding="utf-8"))) == 48
+
+
+def test_stale_snapshot_digest_mismatch(tmp_path: Path) -> None:
+    snapshot = tmp_path / "cola-manifest-snapshot.json"
+    subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--emit-manifest",
+            str(snapshot),
+            "--checksum-manifest",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    stored = (tmp_path / "SHA256SUMS.txt").read_text(encoding="utf-8").strip()
+    rows = json.loads(snapshot.read_text(encoding="utf-8"))
+    rows[0]["subcommand"] = "tampered-subcommand"
+    snapshot.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    actual = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+    assert stored.split("  ", 1)[0] != actual
+    assert stored != f"{actual}  cola-manifest-snapshot.json"
+
+
 def test_emit_manifest_matches_gitconfig_actions(tmp_path: Path) -> None:
     snapshot = tmp_path / "snapshot.json"
     subprocess.run(

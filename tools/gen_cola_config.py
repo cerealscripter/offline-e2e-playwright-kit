@@ -1269,8 +1269,9 @@ def main(argv: list[str] | None = None) -> int:
 
     token = args.portable_token or DEFAULT_PORTABLE_TOKEN
     cleaned: list[str] = []
-    if args.json_out and args.clean_audit_dir:
-        cleaned = clean_audit_dir(args.json_out.parent)
+    if (args.json_out or args.emit_manifest) and args.clean_audit_dir:
+        target_dir = args.json_out.parent if args.json_out else args.emit_manifest.parent
+        cleaned = clean_audit_dir(target_dir)
         print(f"[gen-cola-config] cleaned {len(cleaned)} stale audit file(s)")
 
     if args.manifest:
@@ -1280,6 +1281,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.emit_manifest:
         out = write_manifest_snapshot(args.emit_manifest, raw_specs)
+        if args.checksum_manifest:
+            write_checksum_manifest(out.parent)
         print(f"[gen-cola-config] manifest snapshot -> {out}")
         return 0
 
