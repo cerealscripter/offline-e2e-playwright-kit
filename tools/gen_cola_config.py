@@ -1,0 +1,817 @@
+#!/usr/bin/env python3
+"""Generate and verify Git Cola ``cola-tools.gitconfig`` from a tool manifest.
+
+Pure Python stdlib. Writes ``[guitool "Debug/..."]`` sections calling either
+``tools/debugkit.py`` or ``tools/cola_bridge.py`` with no shell wrappers.
+Every ``cmd`` value is emitted as a double-quoted git-config string with
+backslashes and inner quotes escaped so ``#`` and quotes survive intact.
+After writing, runs ``git config --file <out> --list`` and verifies exact
+round-trip equality for every generated key and value.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_OUTPUT = REPO_ROOT / "cola-tools.gitconfig"
+
+MODULE_FILES = {
+    "debugkit": "tools/debugkit.py",
+    "cola_bridge": "tools/cola_bridge.py",
+}
+
+FORBIDDEN_SHELL_PATTERNS = (
+    re.compile(r"\bsh\s+-c\b", re.IGNORECASE),
+    re.compile(r"\bbash\b", re.IGNORECASE),
+    re.compile(r"\bawk\b", re.IGNORECASE),
+    re.compile(r"\bsed\b", re.IGNORECASE),
+    re.compile(r"\bgrep\b", re.IGNORECASE),
+    re.compile(r"\bcmd\s+/c\b", re.IGNORECASE),
+    re.compile(r"\bpowershell\b", re.IGNORECASE),
+    re.compile(r"\bpwsh\b", re.IGNORECASE),
+)
+
+# Built-in Git Cola shortcuts that custom guitools must never override.
+FORBIDDEN_SHORTCUTS = frozenset({
+    "ctrl+s",
+    "ctrl+e",
+    "ctrl+d",
+    "ctrl+j",
+    "ctrl+k",
+    "ctrl+l",
+    "ctrl+enter",
+    "ctrl+return",
+    "ctrl+i",
+    "ctrl+u",
+    "ctrl+r",
+    "ctrl+q",
+    "ctrl+w",
+    "ctrl+c",
+    "ctrl+v",
+    "ctrl+x",
+    "ctrl+z",
+    "ctrl+a",
+    "ctrl+f",
+})
+
+REQUIRED_MENU_TREES = (
+    "Debug/AST/",
+    "Debug/Git/",
+    "Debug/E2E/",
+    "Debug/Trace/",
+    "Debug/Impact/",
+)
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    module: str
+    subcommand: str
+    needsfile: bool = False
+    background: bool = False
+    confirm: bool = False
+    argprompt: str | None = None
+    revprompt: str | None = None
+    shortcut: str | None = None
+    title: str | None = None
+    noconsole: bool = False
+    norescan: bool = False
+    revunmerged: bool = False
+    prompt: str | None = None
+    extra_args: tuple[str, ...] = field(default_factory=tuple)
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> "ToolSpec":
+        subcommand = raw.get("subcommand") if raw.get("subcommand") is not None else raw.get("function")
+        if not raw.get("name"):
+            raise ValueError(f"Tool entry missing 'name': {raw!r}")
+        if not raw.get("module"):
+            raise ValueError(f"Tool entry {raw['name']!r} missing 'module'")
+        if not subcommand:
+            raise ValueError(f"Tool entry {raw['name']!r} missing 'subcommand'/'function'")
+        extra = raw.get("extra_args") or ()
+        if isinstance(extra, str):
+            extra = (extra,)
+        return cls(
+            name=str(raw["name"]),
+            module=str(raw["module"]),
+            subcommand=str(subcommand),
+            needsfile=bool(raw.get("needsfile", False)),
+            background=bool(raw.get("background", False)),
+            confirm=bool(raw.get("confirm", False)),
+            argprompt=str(raw["argprompt"]) if raw.get("argprompt") is not None else None,
+            revprompt=str(raw["revprompt"]) if raw.get("revprompt") is not None else None,
+            shortcut=str(raw["shortcut"]) if raw.get("shortcut") is not None else None,
+            title=str(raw["title"]) if raw.get("title") is not None else None,
+            noconsole=bool(raw.get("noconsole", False)),
+            norescan=bool(raw.get("norescan", False)),
+            revunmerged=bool(raw.get("revunmerged", False)),
+            prompt=str(raw["prompt"]) if raw.get("prompt") is not None else None,
+            extra_args=tuple(str(x) for x in extra),
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "module": self.module,
+            "function": self.subcommand,
+            "subcommand": self.subcommand,
+            "needsfile": self.needsfile,
+            "background": self.background,
+            "confirm": self.confirm,
+            "argprompt": self.argprompt,
+            "revprompt": self.revprompt,
+            "shortcut": self.shortcut,
+            "title": self.title,
+            "noconsole": self.noconsole,
+            "norescan": self.norescan,
+            "revunmerged": self.revunmerged,
+            "prompt": self.prompt,
+            "extra_args": list(self.extra_args),
+        }
+
+
+DEFAULT_MANIFEST_RAW: list[dict] = [
+    # --- Debug/AST/ (10 actions) ---
+    {
+        "name": "Debug/AST/Repo AST Summary",
+        "module": "debugkit",
+        "function": "ast-summary",
+        "extra_args": [".", "--write-ops"],
+        "background": True,
+        "shortcut": "Ctrl+Shift+Alt+A",
+        "title": "Summarize repository AST counts and risky constructs",
+    },
+    {
+        "name": "Debug/AST/Repo AST JSON",
+        "module": "debugkit",
+        "function": "ast-summary",
+        "extra_args": [".", "--format", "json", "--write-ops"],
+        "shortcut": "Ctrl+Shift+Alt+B",
+        "title": "Emit repository AST summary as JSON",
+    },
+    {
+        "name": "Debug/AST/Selected File AST",
+        "module": "debugkit",
+        "function": "ast-summary",
+        "extra_args": ['"$FILENAME"'],
+        "needsfile": True,
+        "shortcut": "Ctrl+Shift+Alt+C",
+        "title": "Summarize AST of selected file",
+    },
+    {
+        "name": "Debug/AST/Tools AST Summary",
+        "module": "debugkit",
+        "function": "ast-summary",
+        "extra_args": ["tools"],
+        "shortcut": "Ctrl+Shift+Alt+D",
+        "title": "Summarize AST of tools directory",
+    },
+    {
+        "name": "Debug/AST/Repo Complexity Top 25",
+        "module": "debugkit",
+        "function": "complexity",
+        "extra_args": [".", "--threshold", "10", "--top", "25", "--write-ops"],
+        "shortcut": "Ctrl+Shift+Alt+E",
+        "title": "Rank top 25 complex functions in repo",
+    },
+    {
+        "name": "Debug/AST/Selected File Complexity",
+        "module": "debugkit",
+        "function": "complexity",
+        "extra_args": ['"$FILENAME"', "--threshold", "5", "--top", "50"],
+        "needsfile": True,
+        "shortcut": "Ctrl+Shift+Alt+F",
+        "title": "Rank AST complexity in selected file",
+    },
+    {
+        "name": "Debug/AST/Import Graph Repo",
+        "module": "debugkit",
+        "function": "imports",
+        "extra_args": [".", "--write-ops"],
+        "shortcut": "Ctrl+Shift+Alt+G",
+        "title": "Build local import graph and detect cycles",
+    },
+    {
+        "name": "Debug/AST/Import Graph Selected File",
+        "module": "debugkit",
+        "function": "imports",
+        "extra_args": ['"$FILENAME"'],
+        "needsfile": True,
+        "shortcut": "Ctrl+Shift+Alt+H",
+        "title": "Inspect imports of selected Python file",
+    },
+    {
+        "name": "Debug/AST/Dead Code Scan",
+        "module": "debugkit",
+        "function": "deadcode",
+        "extra_args": [".", "--write-ops"],
+        "background": True,
+        "shortcut": "Ctrl+Shift+Alt+I",
+        "title": "Find defined-but-unreferenced symbols in repo",
+    },
+    {
+        "name": "Debug/AST/Dead Code Include Tests",
+        "module": "debugkit",
+        "function": "deadcode",
+        "extra_args": [".", "--include-tests", "--write-ops"],
+        "background": True,
+        "shortcut": "Ctrl+Shift+Alt+J",
+        "title": "Dead code scan including test files",
+    },
+    # --- Debug/Git/ (10 actions) ---
+    {
+        "name": "Debug/Git/Show Cola Env",
+        "module": "cola_bridge",
+        "function": "status",
+        "shortcut": "Ctrl+Shift+Alt+K",
+        "title": "Show Git Cola injected environment variables",
+    },
+    {
+        "name": "Debug/Git/Forensics Full Repo",
+        "module": "debugkit",
+        "function": "git-forensics",
+        "extra_args": ["--max-commits", "500", "--top", "15", "--write-ops"],
+        "shortcut": "Ctrl+Shift+Alt+L",
+        "title": "Analyze git churn, bus factor, and large blobs",
+    },
+    {
+        "name": "Debug/Git/Forensics JSON",
+        "module": "debugkit",
+        "function": "git-forensics",
+        "extra_args": ["--format", "json", "--write-ops"],
+        "shortcut": "Ctrl+Shift+Alt+M",
+        "title": "Emit git forensics report as JSON",
+    },
+    {
+        "name": "Debug/Git/Forensics Since Ref",
+        "module": "debugkit",
+        "function": "git-forensics",
+        "extra_args": ['"$ARGS"', "--top", "20"],
+        "argprompt": "Base ref (e.g. HEAD~10 or origin/main)",
+        "shortcut": "Ctrl+Shift+Alt+N",
+        "title": "Analyze git forensics since base ref",
+    },
+    {
+        "name": "Debug/Git/Forensics Selected Revision",
+        "module": "debugkit",
+        "function": "git-forensics",
+        "extra_args": ['"$REVISION"', "--top", "20"],
+        "revprompt": "Select revision for git forensics",
+        "shortcut": "Ctrl+Shift+Alt+O",
+        "title": "Analyze git forensics from selected revision",
+    },
+    {
+        "name": "Debug/Git/Forensics Recent 50",
+        "module": "debugkit",
+        "function": "git-forensics",
+        "extra_args": ["--max-commits", "50", "--top", "10"],
+        "shortcut": "Ctrl+Shift+Alt+P",
+        "title": "Quick git forensics over last 50 commits",
+    },
+    {
+        "name": "Debug/Git/Bisect Plan Last 10",
+        "module": "debugkit",
+        "function": "bisect-plan",
+        "extra_args": ["HEAD~10", "HEAD"],
+        "shortcut": "Ctrl+Shift+Alt+Q",
+        "title": "Print safe git bisect runbook for HEAD~10..HEAD",
+    },
+    {
+        "name": "Debug/Git/Bisect Plan Custom Range",
+        "module": "debugkit",
+        "function": "bisect-plan",
+        "extra_args": ['"$ARGS"', "HEAD"],
+        "argprompt": "Known-good revision (e.g. HEAD~20)",
+        "shortcut": "Ctrl+Shift+Alt+R",
+        "title": "Print git bisect runbook from good ref to HEAD",
+    },
+    {
+        "name": "Debug/Git/Bisect Plan Smoke",
+        "module": "debugkit",
+        "function": "bisect-plan",
+        "extra_args": ["HEAD~10", "HEAD", "--test-expr", "smoke"],
+        "shortcut": "Ctrl+Shift+Alt+S",
+        "title": "Print git bisect runbook targeting smoke tests",
+    },
+    {
+        "name": "Debug/Git/Worktree Diff Impact",
+        "module": "debugkit",
+        "function": "diff-impact",
+        "extra_args": ["HEAD", "--include-worktree", "--write-ops"],
+        "shortcut": "Ctrl+Shift+Alt+T",
+        "title": "Map uncommitted changes to impacted tests",
+    },
+    # --- Debug/E2E/ (10 actions) ---
+    {
+        "name": "Debug/E2E/Run Full Suite",
+        "module": "cola_bridge",
+        "function": "e2e-run",
+        "background": True,
+        "shortcut": "Ctrl+Shift+Alt+U",
+        "title": "Run full offline Playwright E2E suite",
+    },
+    {
+        "name": "Debug/E2E/Run Smoke Suite",
+        "module": "cola_bridge",
+        "function": "e2e-smoke",
+        "background": True,
+        "shortcut": "Ctrl+Shift+Alt+V",
+        "title": "Run fast offline E2E smoke suite",
+    },
+    {
+        "name": "Debug/E2E/Test Selected File",
+        "module": "cola_bridge",
+        "function": "e2e-file",
+        "needsfile": True,
+        "shortcut": "Ctrl+Shift+Alt+W",
+        "title": "Run pytest tests matching selected file",
+    },
+    {
+        "name": "Debug/E2E/Audit Changed Branch",
+        "module": "cola_bridge",
+        "function": "e2e-changed",
+        "argprompt": "Base ref (e.g. HEAD~1 or origin/main)",
+        "shortcut": "Ctrl+Shift+Alt+X",
+        "title": "Audit changed code via tools/e2e_audit.py",
+    },
+    {
+        "name": "Debug/E2E/Probe Chrome CDP",
+        "module": "cola_bridge",
+        "function": "cdp-probe",
+        "shortcut": "Ctrl+Shift+Alt+Y",
+        "title": "Probe offline Chrome CDP endpoint",
+    },
+    {
+        "name": "Debug/E2E/Playwright via CDP",
+        "module": "cola_bridge",
+        "function": "cdp-playwright",
+        "background": True,
+        "shortcut": "Ctrl+Shift+Alt+Z",
+        "title": "Run Playwright smoke suite over Chrome CDP",
+    },
+    {
+        "name": "Debug/E2E/Open HTML Report",
+        "module": "cola_bridge",
+        "function": "open-report",
+        "shortcut": "Ctrl+Shift+Alt+0",
+        "title": "Open local E2E HTML report in Chrome",
+    },
+    {
+        "name": "Debug/E2E/Triage JUnit Failures",
+        "module": "debugkit",
+        "function": "error-triage",
+        "extra_args": ["artifacts/junit.xml", "--top", "15", "--write-ops"],
+        "shortcut": "Ctrl+Shift+Alt+1",
+        "title": "Group artifacts/junit.xml failures by root cause",
+    },
+    {
+        "name": "Debug/E2E/Triage JUnit JSON",
+        "module": "debugkit",
+        "function": "error-triage",
+        "extra_args": ["artifacts/junit.xml", "--format", "json"],
+        "shortcut": "Ctrl+Shift+Alt+2",
+        "title": "Emit JUnit failure triage as JSON",
+    },
+    {
+        "name": "Debug/E2E/Debugkit Self-Test",
+        "module": "debugkit",
+        "function": "selftest",
+        "extra_args": ["--format", "json"],
+        "shortcut": "Ctrl+Shift+Alt+3",
+        "title": "Run debugkit offline self-test suite",
+    },
+    # --- Debug/Trace/ (8 actions) ---
+    {
+        "name": "Debug/Trace/Capture Git Trace",
+        "module": "cola_bridge",
+        "function": "trace",
+        "shortcut": "Ctrl+Shift+Alt+4",
+        "title": "Capture GIT_TRACE snapshot into artifacts",
+    },
+    {
+        "name": "Debug/Trace/Parse Selected Trace File",
+        "module": "debugkit",
+        "function": "trace-parse",
+        "extra_args": ['"$FILENAME"'],
+        "needsfile": True,
+        "shortcut": "Ctrl+Shift+Alt+5",
+        "title": "Auto-detect and parse selected trace artifact",
+    },
+    {
+        "name": "Debug/Trace/Parse JUnit XML",
+        "module": "debugkit",
+        "function": "trace-parse",
+        "extra_args": ["artifacts/junit.xml", "--kind", "junit", "--write-ops"],
+        "shortcut": "Ctrl+Shift+Alt+6",
+        "title": "Parse artifacts/junit.xml via trace-parse",
+    },
+    {
+        "name": "Debug/Trace/Parse Playwright Zip",
+        "module": "debugkit",
+        "function": "trace-parse",
+        "extra_args": ['"$FILENAME"', "--kind", "playwright-zip"],
+        "needsfile": True,
+        "shortcut": "Ctrl+Shift+Alt+7",
+        "title": "Inspect selected Playwright trace ZIP archive",
+    },
+    {
+        "name": "Debug/Trace/Parse Git Trace File",
+        "module": "debugkit",
+        "function": "trace-parse",
+        "extra_args": ['"$FILENAME"', "--kind", "git-trace"],
+        "needsfile": True,
+        "shortcut": "Ctrl+Shift+Alt+8",
+        "title": "Parse selected GIT_TRACE log file",
+    },
+    {
+        "name": "Debug/Trace/Parse Trace Prompted Path",
+        "module": "debugkit",
+        "function": "trace-parse",
+        "extra_args": ['"$ARGS"', "--format", "json"],
+        "argprompt": "Path to git-trace, junit.xml, or trace.zip",
+        "shortcut": "Ctrl+Shift+Alt+9",
+        "title": "Parse prompted trace file path as JSON",
+    },
+    {
+        "name": "Debug/Trace/Triage JUnit Top 25",
+        "module": "debugkit",
+        "function": "error-triage",
+        "extra_args": ["artifacts/junit.xml", "--top", "25"],
+        "shortcut": "Ctrl+Shift+Alt+F1",
+        "title": "Rank top 25 slowest tests and failure groups",
+    },
+    {
+        "name": "Debug/Trace/Debugkit Selftest Text",
+        "module": "debugkit",
+        "function": "selftest",
+        "shortcut": "Ctrl+Shift+Alt+F2",
+        "title": "Run debugkit selftest with human-readable output",
+    },
+    # --- Debug/Impact/ (8 actions) ---
+    {
+        "name": "Debug/Impact/Diff Impact HEAD~1",
+        "module": "debugkit",
+        "function": "diff-impact",
+        "extra_args": ["HEAD~1", "--include-worktree", "--write-ops"],
+        "shortcut": "Ctrl+Shift+Alt+F3",
+        "title": "Map changed Python symbols since HEAD~1 to tests",
+    },
+    {
+        "name": "Debug/Impact/Diff Impact Custom Ref",
+        "module": "debugkit",
+        "function": "diff-impact",
+        "extra_args": ['"$ARGS"', "--include-worktree"],
+        "argprompt": "Base ref (e.g. HEAD~1 or origin/main)",
+        "shortcut": "Ctrl+Shift+Alt+F4",
+        "title": "Map changed symbols from base ref to tests",
+    },
+    {
+        "name": "Debug/Impact/Diff Impact Revision",
+        "module": "debugkit",
+        "function": "diff-impact",
+        "extra_args": ['"$REVISION"', "--write-ops"],
+        "revprompt": "Revision to analyze diff impact from",
+        "shortcut": "Ctrl+Shift+Alt+F5",
+        "title": "Map changed symbols from selected revision to tests",
+    },
+    {
+        "name": "Debug/Impact/Diff Impact JSON",
+        "module": "debugkit",
+        "function": "diff-impact",
+        "extra_args": ["HEAD~1", "--include-worktree", "--format", "json"],
+        "shortcut": "Ctrl+Shift+Alt+F6",
+        "title": "Emit diff impact analysis as JSON",
+    },
+    {
+        "name": "Debug/Impact/Tests Complexity Audit",
+        "module": "debugkit",
+        "function": "complexity",
+        "extra_args": ["tests", "--threshold", "8", "--top", "25"],
+        "shortcut": "Ctrl+Shift+Alt+F7",
+        "title": "Audit AST complexity across tests directory",
+    },
+    {
+        "name": "Debug/Impact/Tools Import Graph",
+        "module": "debugkit",
+        "function": "imports",
+        "extra_args": ["tools", "--write-ops"],
+        "shortcut": "Ctrl+Shift+Alt+F8",
+        "title": "Inspect import dependencies of tools directory",
+    },
+    {
+        "name": "Debug/Impact/Mega-Guide AST Summary",
+        "module": "debugkit",
+        "function": "ast-summary",
+        "extra_args": ["mega-guide"],
+        "shortcut": "Ctrl+Shift+Alt+F9",
+        "title": "Summarize AST of mega-guide tools and tests",
+    },
+    {
+        "name": "Debug/Impact/Repo Complexity High Threshold",
+        "module": "debugkit",
+        "function": "complexity",
+        "extra_args": [".", "--threshold", "15", "--top", "0", "--write-ops"],
+        "confirm": True,
+        "shortcut": "Ctrl+Shift+Alt+F10",
+        "title": "List all repo functions with complexity >= 15",
+    },
+]
+
+
+def default_manifest() -> list[ToolSpec]:
+    return [ToolSpec.from_dict(item) for item in DEFAULT_MANIFEST_RAW]
+
+
+def load_manifest(path: Path) -> list[ToolSpec]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and "tools" in data:
+        data = data["tools"]
+    if not isinstance(data, list):
+        raise ValueError(f"Manifest {path} must be a JSON list or {{\"tools\": [...]}}")
+    return [ToolSpec.from_dict(item) for item in data]
+
+
+def escape_gitconfig_string(value: str) -> str:
+    """Escape a value for placement inside git-config double quotes."""
+    if "\n" in value or "\r" in value:
+        raise ValueError(f"Newlines are not allowed in gitconfig value: {value!r}")
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def format_gitconfig_value(value: str, *, always_quote: bool = False) -> str:
+    """Format a git-config string value safely."""
+    if "\n" in value or "\r" in value:
+        raise ValueError(f"Newlines are not allowed in gitconfig value: {value!r}")
+    needs_quotes = (
+        always_quote
+        or value == ""
+        or value[0].isspace()
+        or value[-1].isspace()
+        or any(ch in value for ch in ('#', ';', '"', '\\'))
+    )
+    if needs_quotes:
+        return f'"{escape_gitconfig_string(value)}"'
+    return value
+
+
+def format_section_header(tool_name: str) -> str:
+    if "\n" in tool_name or "\r" in tool_name:
+        raise ValueError(f"Newlines are not allowed in tool name: {tool_name!r}")
+    escaped = escape_gitconfig_string(tool_name)
+    return f'[guitool "{escaped}"]'
+
+
+def normalize_shortcut(shortcut: str) -> str:
+    parts = [p.strip().lower() for p in shortcut.split("+") if p.strip()]
+    modifiers = sorted(p for p in parts[:-1])
+    key = parts[-1:] or [""]
+    return "+".join([*modifiers, *key])
+
+
+def resolve_module_script(module: str, repo_root: Path) -> Path:
+    if module in MODULE_FILES:
+        return (repo_root.resolve() / MODULE_FILES[module]).resolve()
+    candidate = Path(module)
+    if candidate.is_absolute():
+        return candidate.resolve()
+    return (repo_root.resolve() / candidate).resolve()
+
+
+def _format_cmd_arg(arg: str) -> str:
+    if not arg:
+        return '""'
+    if len(arg) >= 2 and arg[0] == '"' and arg[-1] == '"':
+        return arg
+    if "=" in arg:
+        _, rhs = arg.split("=", 1)
+        if len(rhs) >= 2 and rhs[0] == '"' and rhs[-1] == '"':
+            return arg
+    if any(ch.isspace() for ch in arg):
+        escaped = arg.replace('"', '\\"')
+        return f'"{escaped}"'
+    return arg
+
+
+def build_cmd(spec: ToolSpec, repo_root: Path) -> str:
+    script = resolve_module_script(spec.module, repo_root)
+    script_posix = script.as_posix()
+    parts = ["python", f'"{script_posix}"', spec.subcommand]
+    for extra in spec.extra_args:
+        parts.append(_format_cmd_arg(extra))
+    cmd = " ".join(parts)
+    validate_cmd(cmd, spec.name)
+    return cmd
+
+
+def validate_cmd(cmd: str, tool_name: str = "<unknown>") -> None:
+    if not cmd.startswith("python "):
+        raise ValueError(f"Tool {tool_name!r} cmd must start with 'python ': {cmd!r}")
+    if "\n" in cmd or "\r" in cmd:
+        raise ValueError(f"Tool {tool_name!r} cmd contains newline: {cmd!r}")
+    for pattern in FORBIDDEN_SHELL_PATTERNS:
+        if pattern.search(cmd):
+            raise ValueError(
+                f"Tool {tool_name!r} cmd contains forbidden shell token ({pattern.pattern}): {cmd!r}"
+            )
+
+
+def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
+    items = list(specs)
+    seen_names: set[str] = set()
+    seen_shortcuts: dict[str, str] = {}
+    for spec in items:
+        if spec.name in seen_names:
+            raise ValueError(f"Duplicate tool name: {spec.name!r}")
+        seen_names.add(spec.name)
+        if spec.shortcut:
+            norm = normalize_shortcut(spec.shortcut)
+            if norm in FORBIDDEN_SHORTCUTS:
+                raise ValueError(
+                    f"Tool {spec.name!r} uses forbidden built-in shortcut: {spec.shortcut!r}"
+                )
+            if norm in seen_shortcuts:
+                raise ValueError(
+                    f"Duplicate shortcut {spec.shortcut!r} on {spec.name!r} "
+                    f"(already used by {seen_shortcuts[norm]!r})"
+                )
+            seen_shortcuts[norm] = spec.name
+    return items
+
+
+def expected_entries(specs: Iterable[ToolSpec], repo_root: Path) -> dict[str, str]:
+    expected: dict[str, str] = {}
+    for spec in specs:
+        prefix = f"guitool.{spec.name}"
+        expected[f"{prefix}.cmd"] = build_cmd(spec, repo_root)
+        if spec.needsfile:
+            expected[f"{prefix}.needsfile"] = "true"
+        if spec.background:
+            expected[f"{prefix}.background"] = "true"
+        if spec.confirm:
+            expected[f"{prefix}.confirm"] = "true"
+        if spec.noconsole:
+            expected[f"{prefix}.noconsole"] = "true"
+        if spec.norescan:
+            expected[f"{prefix}.norescan"] = "true"
+        if spec.revunmerged:
+            expected[f"{prefix}.revunmerged"] = "true"
+        if spec.argprompt is not None:
+            expected[f"{prefix}.argprompt"] = spec.argprompt
+        if spec.revprompt is not None:
+            expected[f"{prefix}.revprompt"] = spec.revprompt
+        if spec.prompt is not None:
+            expected[f"{prefix}.prompt"] = spec.prompt
+        if spec.shortcut is not None:
+            expected[f"{prefix}.shortcut"] = spec.shortcut
+        if spec.title is not None:
+            expected[f"{prefix}.title"] = spec.title
+    return expected
+
+
+def render_gitconfig(specs: Iterable[ToolSpec], repo_root: Path) -> str:
+    validated = validate_manifest(specs)
+    lines = [
+        "# Auto-generated by tools/gen_cola_config.py — do not hand-edit.",
+        "# Install: git config --global --add include.path \"<abs path>/cola-tools.gitconfig\"",
+        "# Every cmd is Python-only and double-quoted with inner quotes/backslashes escaped.",
+        "",
+    ]
+    for spec in validated:
+        cmd = build_cmd(spec, repo_root)
+        lines.append(format_section_header(spec.name))
+        lines.append(f"    cmd = {format_gitconfig_value(cmd, always_quote=True)}")
+        if spec.needsfile:
+            lines.append("    needsfile = true")
+        if spec.background:
+            lines.append("    background = true")
+        if spec.confirm:
+            lines.append("    confirm = true")
+        if spec.noconsole:
+            lines.append("    noconsole = true")
+        if spec.norescan:
+            lines.append("    norescan = true")
+        if spec.revunmerged:
+            lines.append("    revunmerged = true")
+        if spec.argprompt is not None:
+            lines.append(f"    argprompt = {format_gitconfig_value(spec.argprompt)}")
+        if spec.revprompt is not None:
+            lines.append(f"    revprompt = {format_gitconfig_value(spec.revprompt)}")
+        if spec.prompt is not None:
+            lines.append(f"    prompt = {format_gitconfig_value(spec.prompt)}")
+        if spec.shortcut is not None:
+            lines.append(f"    shortcut = {format_gitconfig_value(spec.shortcut)}")
+        if spec.title is not None:
+            lines.append(f"    title = {format_gitconfig_value(spec.title)}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def parse_gitconfig_list(cfg_path: Path) -> dict[str, str]:
+    proc = subprocess.run(
+        ["git", "config", "--file", str(cfg_path), "--list"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    parsed: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        if not line:
+            continue
+        if "=" not in line:
+            raise ValueError(f"Malformed git config --list line: {line!r}")
+        key, value = line.split("=", 1)
+        parsed[key] = value
+    return parsed
+
+
+def verify_gitconfig(cfg_path: Path, specs: Iterable[ToolSpec], repo_root: Path) -> dict[str, str]:
+    expected = expected_entries(specs, repo_root)
+    actual = parse_gitconfig_list(cfg_path)
+    missing = [k for k in expected if k not in actual]
+    if missing:
+        raise AssertionError(f"Missing keys in {cfg_path}: {missing[:10]}")
+    extra = [k for k in actual if k not in expected]
+    if extra:
+        raise AssertionError(f"Unexpected extra keys in {cfg_path}: {extra[:10]}")
+    mismatched = [
+        (k, expected[k], actual[k])
+        for k in expected
+        if actual[k] != expected[k]
+    ]
+    if mismatched:
+        first_k, exp_v, act_v = mismatched[0]
+        raise AssertionError(
+            f"Value mismatch for {first_k}: expected {exp_v!r}, got {act_v!r}"
+        )
+    return actual
+
+
+def generate_config(
+    output_path: Path = DEFAULT_OUTPUT,
+    manifest: Iterable[ToolSpec] | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> tuple[Path, dict[str, str]]:
+    specs = validate_manifest(default_manifest() if manifest is None else manifest)
+    text = render_gitconfig(specs, repo_root)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(text, encoding="utf-8")
+    verified = verify_gitconfig(output_path, specs, repo_root)
+    return output_path, verified
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Generate and verify Git Cola Debug/* gitconfig")
+    ap.add_argument("--manifest", type=Path, default=None, help="Optional JSON tool manifest")
+    ap.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Output .gitconfig path")
+    ap.add_argument("--repo-root", type=Path, default=REPO_ROOT, help="Repository root path")
+    ap.add_argument("--verify-only", action="store_true", help="Verify existing config without writing")
+    ap.add_argument("--dump-manifest", action="store_true", help="Print manifest JSON and exit")
+    ap.add_argument("--json", action="store_true", help="Emit summary as JSON")
+    args = ap.parse_args(argv)
+
+    specs = load_manifest(args.manifest) if args.manifest else default_manifest()
+    specs = validate_manifest(specs)
+
+    if args.dump_manifest:
+        print(json.dumps([s.to_dict() for s in specs], indent=2))
+        return 0
+
+    if args.verify_only:
+        actual = verify_gitconfig(args.output, specs, args.repo_root)
+        summary = {
+            "status": "verified",
+            "output": str(args.output),
+            "tools": len(specs),
+            "keys": len(actual),
+        }
+    else:
+        out, actual = generate_config(args.output, specs, args.repo_root)
+        summary = {
+            "status": "generated",
+            "output": str(out),
+            "tools": len(specs),
+            "keys": len(actual),
+        }
+
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(
+            f"[gen-cola-config] {summary['status']}: {summary['tools']} tools, "
+            f"{summary['keys']} keys -> {summary['output']}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
