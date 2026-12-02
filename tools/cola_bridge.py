@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Git Cola -> E2E automation bridge.
 
-Git Cola injects GIT_GUITOOL, FILENAME, CUR_BRANCH, ARGS, REVISION into every
+Git Cola injects GIT_GUITOOL, FILENAME, DIRNAME, CUR_BRANCH, ARGS, REVISION into every
 `guitool.*.cmd`. This script turns those into safe, offline, local-only actions:
 Playwright E2E runs, CDP-connected browser checks, report viewing in Chrome,
 and changed-code audits. Pure Python stdlib + local git + Chrome for Testing.
@@ -32,6 +32,9 @@ def env() -> dict:
     return {
         "GIT_GUITOOL": os.environ.get("GIT_GUITOOL", ""),
         "FILENAME": os.environ.get("FILENAME", ""),
+        # Git Cola also injects DIRNAME (directory of the selected file)
+        # when needsfile = true — see docs/SCOUT-FINDINGS.md section 4.3.
+        "DIRNAME": os.environ.get("DIRNAME", ""),
         "CUR_BRANCH": os.environ.get("CUR_BRANCH", ""),
         "ARGS": os.environ.get("ARGS", ""),
         "REVISION": os.environ.get("REVISION", ""),
@@ -124,7 +127,7 @@ def cmd_open_report(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     e = env()
     print(json.dumps({
-        "tool": e["GIT_GUITOOL"], "file": e["FILENAME"], "branch": e["CUR_BRANCH"],
+        "tool": e["GIT_GUITOOL"], "file": e["FILENAME"], "dirname": e["DIRNAME"], "branch": e["CUR_BRANCH"],
         "args": e["ARGS"], "revision": e["REVISION"], "repo": str(ROOT),
         "artifacts": str(ARTIFACTS), "chrome_for_testing": CFT, "cdp": CDP,
     }, indent=2))
