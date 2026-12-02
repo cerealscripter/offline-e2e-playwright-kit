@@ -621,6 +621,48 @@ def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
     assert summary.stdout.count("PASS") == 6
 
 
+def test_verify_all_gate_fresh_repo(tmp_path: Path) -> None:
+    report_dir = tmp_path / "artifacts"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--verify-all", "--report-dir", str(report_dir), "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    assert payload["verify_all"] is True
+    assert payload["bootstrap"]["ok"] is True
+    assert payload["summary"]["ok"] is True
+    expected = {
+        "cola-emitted-snapshot.json", "cola-manifest-snapshot.json", "cola-verify.json",
+        "cola-prompts.json", "cola-drift.json", "cola-modules.json", "SHA256SUMS.txt",
+    }
+    assert {p.name for p in report_dir.iterdir()} == expected
+
+
+def test_verify_all_gate_fails_on_injected_drift(tmp_path: Path) -> None:
+    manifest = tmp_path / "drift_manifest.json"
+    rows = []
+    for spec in gcg.default_manifest():
+        row = spec.to_dict()
+        if row["name"] == "Debug/AST/Repo AST Summary":
+            row["subcommand"] = "no-such-subcommand"
+            row["function"] = "no-such-subcommand"
+        rows.append(row)
+    manifest.write_text(json.dumps(rows), encoding="utf-8")
+    report_dir = tmp_path / "artifacts"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--verify-all", "--report-dir", str(report_dir),
+         "--manifest", str(manifest), "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is False
+    assert payload["bootstrap"]["ok"] is False
+
+
 def test_require_all_fails_on_missing_or_stale_optional_artifacts(tmp_path: Path) -> None:
     report_dir = tmp_path / "artifacts"
     subprocess.run(

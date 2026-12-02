@@ -1530,6 +1530,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--allow-missing-snapshot", action="store_true", help="With --summary-strict, permit a missing cola-emitted-snapshot.json")
     ap.add_argument("--allow-missing-modules", action="store_true", help="With --summary-strict, permit a missing cola-modules.json")
     ap.add_argument("--require-all", action="store_true", help="Maximum rigor: gate all 6 summary checks, ignore --allow-missing-* opt-outs")
+    ap.add_argument("--verify-all", action="store_true", help="One-command gate: bootstrap audits then require-all summary (writes to --report-dir)")
     ap.add_argument("--bootstrap-reports", type=Path, default=None, help="Run all audits with --json-out into a directory, then write SHA256SUMS.txt")
     ap.add_argument("--report-dir", type=Path, default=REPO_ROOT / "artifacts", help="Directory holding audit JSON reports for --report-summary")
     ap.add_argument("--dump-manifest", action="store_true", help="Print manifest JSON and exit")
@@ -1571,6 +1572,43 @@ def main(argv: list[str] | None = None) -> int:
             for name in boot["artifacts"]:
                 print("  " + str(name))
         return 0 if boot["ok"] else 1
+
+    if args.verify_all:
+        all_specs = load_manifest(args.manifest) if args.manifest else default_manifest()
+        all_dir = args.report_dir
+        write_manifest_snapshot(all_dir / "cola-emitted-snapshot.json", all_specs)
+        boot = bootstrap_reports(
+            all_dir,
+            all_specs,
+            args.repo_root,
+            config_path=args.output,
+            python_path=args.python_path,
+            rematerialize_token=(
+                token if (args.portable_token and not args.portable) else None
+            ),
+            portable_token=args.portable_token,
+        )
+        summary = summarize_reports(
+            all_dir,
+            strict_optional=True,
+            allow_missing_snapshot=False,
+            allow_missing_modules=False,
+        )
+        combined = {
+            "ok": bool(boot["ok"]) and bool(summary["ok"]),
+            "verify_all": True,
+            "report_dir": str(all_dir),
+            "bootstrap": boot,
+            "summary": summary,
+        }
+        if args.json:
+            print(json.dumps(combined, indent=2))
+        else:
+            print(f"[gen-cola-config] verify-all: {'PASS' if combined['ok'] else 'FAIL'}")
+            for name, check in summary["checks"].items():
+                status = "PASS" if check["ok"] else "FAIL"
+                print(f"  {name:8s} {status:4s} {check['detail']}")
+        return 0 if combined["ok"] else 1
 
     if args.report_summary:
         strict_optional = args.summary_strict or args.require_all

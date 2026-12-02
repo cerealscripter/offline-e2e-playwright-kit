@@ -98,6 +98,16 @@ python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --emit-manife
 
 Both chains are documented: the PowerShell chain above targets the Windows host, and the Bash chain targets the offline Linux VM. Use the one that matches the host; both are local-only and make no network calls.
 
+### One-command gate (`--verify-all`)
+
+Runs the whole bootstrap audit set (strict verify, prompts, drift, module registry, snapshots, checksum) into `--report-dir` and then a `--require-all` summary; exit code is the final gate result:
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-all --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json
+```
+
+Use `--manifest`, `--output`, `--python-path`, or `--portable-token` with it to gate a custom config. Unlike the split CI chains, this single call always uses maximum rigor.
+
 ### Combined human-readable audit view (`--report-summary`)
 
 Reads the core reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.json`, `cola-manifest-snapshot.json`) plus optional `cola-modules.json` and the CI `cola-emitted-snapshot.json`, with `SHA256SUMS.txt` pinning both optional artifacts. Core checks always gate; optional artifacts are displayed but only gate under `--summary-strict` (default `false` for backward compatibility):
