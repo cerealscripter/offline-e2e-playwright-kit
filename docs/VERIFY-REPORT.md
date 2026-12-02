@@ -344,3 +344,25 @@ Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/dat
 **Notes:** all green; no transients; Round-12 in-flight files mostly landed (4 remained at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_gen_cola_config.py`, `tools/debugkit.py`, `tools/gen_cola_config.py` — all compile, tests pass at 5a22ece). New bootstrap artifact `cola-modules.json` observed (informational). Residual P2: pytest unavailable; BOM in `tests/test_gen_cola_config.py`.
 
 **NEXT:** round 14 — re-run battery; confirm in-flight edits landed; re-check 57/57, 48/165, 61/45 tests, selftest, bootstrap, report-summary, manifest, git sync. Stop only on explicit human STOP.
+
+---
+
+# ROUND 14 SNAPSHOT — 2026-12-01 (HEAD ee110bb -> 36fbe3a, in-flight edits)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report (bootstrap JSONs only under `$env:TEMP\opencode`).
+
+| Check | Result | Exact command + output excerpt |
+|-------|--------|--------------------------------|
+| 14-1 DIRNAME | PASS | `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` |
+| 14-2 gitconfigs + 57/57 | PASS | `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shorts=0 dupnames=0 dupshorts=0 bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shorts=48 dupnames=0 dupshorts=0 bad=0 inline=0`; `TOTAL_CMDS=57 PYTHON_ONLY=57 SHELL_HITS=0` |
+| 14-3 py_compile | PASS | `PY_COMPILE_TOTAL=27 FAILS=0` |
+| 14-4 standalone tests + selftest | PASS (transient resolved) | debugkit `Summary: 48/48 passed, 0 failed RC=0`; selftest `28/28 -> 29/29 PASS, 0 FAIL RC=0`; gen first run `CalledProcessError ... --report-summary ... returned non-zero`, then `AssertionError` at `test_bootstrap_portable_token_summary_passes:534 assert summary.stdout.count("PASS") == 5` during in-flight edits; manual repro of that command in temp yielded `PASS_COUNT=5` with 5 checks; immediate re-run at same HEAD -> `ALL 63 TESTS PASSED RC=0` |
+| 14-5 audits | PASS | verify `48 tools, 165 keys` RC=0; prompts `0 violations (5 argprompt, 2 revprompt)` RC=0; drift `0 entries` RC=0; checksum `48 tools, 165 keys` RC=0 |
+| 14-6 bootstrap empty dir + report-summary | PASS | `--bootstrap-reports $env:TEMP\opencode\cola-audit-r14 --clean-audit-dir` -> `BOOT_RC=0`, 6 artifacts incl. `cola-modules.json`; `--report-summary` -> `verify PASS`, `prompts PASS`, `drift PASS`, `manifest PASS 48 tools, digest ok`, `modules PASS 2 modules, digest ok`, `RC=0` |
+| 14-7 checksum / XLSX / bundle | PASS | `MANIFEST entries=9 MISMATCHES=[]`; `SHA256SUMS_MATCH=True`; `SETUP.xlsx testzip=None sheets=8` (both); `BUNDLE testzip=None entries=13` |
+| 14-8 pytest collection | BLOCKED | `py -3 -m pytest --collect-only -q` -> `No module named pytest` (host env) |
+| 14-9 git sync | PASS | `AHEAD_BEHIND= 0 0`, remote `cerealscripter/offline-e2e-playwright-kit`; no push by verifier |
+
+**Notes:** two transient gen-test failures during in-flight edits resolved to 63/63 at same HEAD; no residual defects. In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tests/test_debugkit.py`, `tests/test_gen_cola_config.py`, `tools/debugkit.py`, `tools/gen_cola_config.py` — all compile and pass. New `modules` check appears in report-summary (6th artifact / 5 PASS lines in normal mode). Residual P2: pytest unavailable; BOM in `test_gen_cola_config.py`.
+
+**NEXT:** round 15 — re-run battery; confirm in-flight edits landed; re-check 57/57, 48/165, 63/48 tests + 29/29 selftest, bootstrap, report-summary, manifest, git sync. Stop only on explicit human STOP.
