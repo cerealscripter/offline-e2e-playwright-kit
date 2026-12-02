@@ -1,8 +1,8 @@
 # Git Cola Auto-Generated Debug & E2E Toolkit (`cola-tools.gitconfig`)
 
-`tools/gen_cola_config.py` generates `cola-tools.gitconfig` with 46 `[guitool "Debug/..."]` actions across five menu trees (`Debug/AST/`, `Debug/Git/`, `Debug/E2E/`, `Debug/Trace/`, `Debug/Impact/`), routing into `tools/debugkit.py` and `tools/cola_bridge.py`.
+`tools/gen_cola_config.py` generates `cola-tools.gitconfig` with 48 `[guitool "Debug/..."]` actions across five menu trees (`Debug/AST/`, `Debug/Git/`, `Debug/E2E/`, `Debug/Trace/`, `Debug/Impact/`), routing into `tools/debugkit.py` and `tools/cola_bridge.py`.
 
-Every generated `cmd` is double-quoted, escapes inner quotes (`\"`) and backslashes (`\\`), starts with `python `, and contains zero shell wrappers (`sh -c`, `awk`, `sed`, `grep`, `bash`). After every generation, `tools/gen_cola_config.py` runs `git config --file <out> --list` and asserts exact round-trip equality for every key and value.
+Every generated `cmd` is double-quoted, escapes inner quotes (`\"`) and backslashes (`\\`), starts with `python `, and contains no shell wrappers written by the generator (`sh -c`, `awk`, `sed`, `grep`, `bash`, `cmd /c`, `powershell`, `pwsh`). After every generation, `tools/gen_cola_config.py` runs `git config --file <out> --list` and asserts exact round-trip equality for every key and value. Use `--strict` to also verify every `cmd` subcommand exists in the target tool's parser.
 
 ---
 
@@ -10,16 +10,24 @@ Every generated `cmd` is double-quoted, escapes inner quotes (`\"`) and backslas
 
 If your terminal is stuck at a `>>` continuation prompt, press `Ctrl+C` once before pasting.
 
-### Regenerate and verify `cola-tools.gitconfig`
+### Regenerate and strictly verify `cola-tools.gitconfig`
 
 ```powershell
-py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --json
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --strict --json
 ```
 
-### Install globally into Git Cola (`include.path`)
+### Install globally into Git Cola (`include.path`, idempotent)
+
+Preview first (`--dry-run` is the default):
 
 ```powershell
-git config --global --add include.path "C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/cola-tools.gitconfig"
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --install --json
+```
+
+Apply globally (forward-slash path, no duplicates):
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --install --apply --json
 ```
 
 ### Verify installed `Debug/*` actions in global config
@@ -28,29 +36,49 @@ git config --global --add include.path "C:/Users/zacha/OneDrive/Documents/Defaul
 git config --global --get-regexp "^guitool\.Debug/"
 ```
 
-### Remove from global config (uninstall)
+### Remove from global config (uninstall, `--dry-run` default, `--apply` to remove)
 
 ```powershell
-git config --global --unset-all include.path "C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/cola-tools.gitconfig"
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --uninstall --apply --json
 ```
 
 ---
 
-## 2. Menu Trees & Action Summary
+## 2. Portable Config & Windows-to-Linux Container Re-Run
+
+Use `--portable` to emit a machine-independent config using `{{E2E_ROOT}}` placeholders (customizable via `--portable-token`) when staging or reviewing diffs across machines:
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --portable --strict --output "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-tools.portable.gitconfig" --json
+```
+
+On the offline Linux x86-64 container/VM, re-materialize `cola-tools.gitconfig` with the container's checkout path, verify `--strict`, and install idempotently (Bash single physical lines):
+
+```bash
+python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --repo-root /workspace/playwright-offline-e2e --output /workspace/playwright-offline-e2e/cola-tools.gitconfig --strict --json
+```
+
+```bash
+python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --output /workspace/playwright-offline-e2e/cola-tools.gitconfig --install --apply --json
+```
+
+---
+
+## 3. Menu Trees & Action Summary
 
 | Menu Tree | Count | Primary Target | Highlights |
 | --- | --- | --- | --- |
 | `Debug/AST/` | 10 | `tools/debugkit.py` | `ast-summary`, `complexity`, `imports`, `deadcode` across repo, dirs, and `$FILENAME` |
 | `Debug/Git/` | 10 | `debugkit.py` + `cola_bridge.py` | `status`, `git-forensics` (repo/ref/revision), `bisect-plan`, `diff-impact` |
-| `Debug/E2E/` | 10 | `cola_bridge.py` + `debugkit.py` | `e2e-run/smoke/file/changed`, `cdp-probe`, `cdp-playwright`, `open-report`, `error-triage`, `selftest` |
-| `Debug/Trace/` | 8 | `cola_bridge.py` + `debugkit.py` | `trace`, `trace-parse` (auto/junit/playwright-zip/git-trace), `error-triage`, `selftest` |
+| `Debug/E2E/` | 11 | `cola_bridge.py` + `debugkit.py` | `e2e-run/smoke/file/changed`, `cdp-probe`, `cdp-playwright`, `open-report`, `error-triage`, `offline-audit`, `selftest` |
+| `Debug/Trace/` | 9 | `cola_bridge.py` + `debugkit.py` | `trace`, `trace-parse` (auto/junit/playwright-zip/git-trace), `error-triage`, `env-diag`, `selftest` |
 | `Debug/Impact/` | 8 | `tools/debugkit.py` | `diff-impact` (HEAD~1/ARGS/REVISION/JSON), `complexity`, `imports`, `ast-summary` |
 
-All 46 shortcuts live in the `Ctrl+Shift+Alt+<key>` namespace (`A-Z`, `0-9`, `F1-F10`) to avoid collisions with Git Cola built-ins (`Ctrl+S/E/D/J/K/L/Enter/I/U/R`).
+All 48 shortcuts live in the `Ctrl+Shift+Alt+<key>` namespace (`A-Z`, `0-9`, `F1-F12`) to avoid collisions with Git Cola built-ins (`Ctrl+S/E/D/J/K/L/Enter/I/U/R`).
 
 ---
 
-## 3. Environment Variable Reference
+## 4. Environment Variable Reference
 
 ### Injected by Git Cola on every `guitool` invocation
 
@@ -58,9 +86,19 @@ All 46 shortcuts live in the `Ctrl+Shift+Alt+<key>` namespace (`A-Z`, `0-9`, `F1
 | --- | --- | --- |
 | `GIT_GUITOOL` | Always set | Full tool name (e.g. `Debug/AST/Parse File`) |
 | `FILENAME` | Set when a file/diff is selected | Guaranteed when `needsfile = true` |
-| `CUR_BRANCH` | Current branch name | Empty string on detached `HEAD` |
+| `DIRNAME` | Set when `needsfile = true` | Directory of `FILENAME`; **not** currently captured by the bridge (see recommendation below) |
+| `CUR_BRANCH` | Current branch name | Empty string on detached `HEAD`; also empty when the env is absent (e.g. standalone run) |
 | `ARGS` | Prompt input when `argprompt` is set | Read from `os.environ`, never interpolated into `cmd` |
-| `REVISION` | Revision picker when `revprompt` is set | Used by `ast-diff`, `git-risk`, `impact-rev` |
+| `REVISION` | Revision picker when `revprompt` is set | Used by `ast-summary`/`diff-impact` tools prompted for a revision |
+
+### Git Cola launch mechanics (source-verified correction)
+
+Git Cola's `cola/cmds.py` `RunConfigAction.do` **unsets stale `ARGS`/`DIRNAME`/`FILENAME`/`REVISION` first**, then (with `needsfile`) sets `DIRNAME`, and finally launches the tool as `['sh', '-c', cmd]`. Two consequences:
+
+1. **Git Cola itself requires a POSIX shell** — our generated `cmd` values are shell-free Python one-liners, but the launcher wraps them in `sh -c`. On Windows this is Git-for-Windows `sh`; on the offline Linux VM/container a POSIX `sh` must be available. `$FILENAME`, `$ARGS`, and `$REVISION` tokens in a `cmd` are expanded by **that shell**, so they must be quoted (`"$FILENAME"`) — as the generator does.
+2. **`background = true` maps to `core.fork`**, not a plain async call; Git Cola's console behavior follows that.
+
+> **Recommendation (sibling-owned file, not changed here):** `tools/cola_bridge.py::env()` currently captures `GIT_GUITOOL`, `FILENAME`, `CUR_BRANCH`, `ARGS`, `REVISION` but not `DIRNAME`. Adding `"DIRNAME": os.environ.get("DIRNAME", "")` there would make `cola-bridge` env dumps complete and let directory-scoped actions resolve the selected file's folder reliably. Track this with the `cola_bridge.py` owner.
 
 ### Repo & Offline E2E Variables
 
@@ -74,7 +112,7 @@ All 46 shortcuts live in the `Ctrl+Shift+Alt+<key>` namespace (`A-Z`, `0-9`, `F1
 
 ---
 
-## 4. Quoting & Verification Guarantees
+## 5. Quoting & Verification Guarantees
 
 - Bare `#` in an unquoted `.gitconfig` value starts a comment and truncates the rest of the line.
 - `tools/gen_cola_config.py` always emits `cmd = "..."` with `\` escaped as `\\` and `"` escaped as `\"`, and quotes any other field containing `#`, `;`, `"`, `\`, or leading/trailing whitespace.
@@ -82,7 +120,7 @@ All 46 shortcuts live in the `Ctrl+Shift+Alt+<key>` namespace (`A-Z`, `0-9`, `F1
 
 ---
 
-## 5. Troubleshooting
+## 6. Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |

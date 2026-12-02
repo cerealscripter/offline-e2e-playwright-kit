@@ -37,6 +37,7 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **allure-pytest** | https://pypi.org/project/allure-pytest/ | Structured step/attachment adapter for rich offline test artifact archiving. | Apache-2.0 |
 | **Playwright Trace Viewer** | https://playwright.dev/python/docs/trace-viewer | Fully offline local GUI (`playwright show-trace trace.zip`) for DOM, network, and console forensics. | Apache-2.0 |
 | **pytest-rerunfailures** | https://pypi.org/project/pytest-rerunfailures/ | Isolates genuine regressions from timing flakes during offline root-cause triage. | MPL-2.0 |
+| **pytest-mock** | https://pytest-mock.readthedocs.io/ | Thin `mocker` fixture wrapping `unittest.mock` for isolating external boundaries in offline tests. | MIT |
 
 ---
 
@@ -95,6 +96,10 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **code2flow** | https://github.com/scottrogowski/code2flow | Generates DOT/JSON call graphs across Python and JavaScript repositories offline. | MIT |
 | **NetworkX** | https://networkx.org/documentation/stable/ | Pure-Python graph engine for analyzing call graphs, import DAGs, and change blast radius. | BSD-3-Clause |
 | **pyflakes** | https://github.com/PyCQA/pyflakes | Minimalist pure-wheel AST checker catching undefined names and unused imports rapidly. | MIT |
+| **flake8** | https://flake8.pycqa.org/ | Pure-wheel Python linter combining `pycodestyle`, `pyflakes`, and `mccabe` complexity checks. | MIT |
+| **pyan3** | https://github.com/Technologicat/pyan | Static Python call-graph generator producing Graphviz DOT diagrams without running code. | GPL-2.0 |
+| **Graphviz** | https://graphviz.org/ | Offline graph layout engine (`dot`) rendering DOT call graphs and dependency maps to SVG/PNG. | EPL-1.0 |
+| **pydot** | https://github.com/pydot/pydot | Pure-Python Graphviz DOT interface for exporting AST/import graphs from analysis scripts. | MIT |
 
 ---
 
@@ -115,6 +120,7 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Git of Theseus** | https://github.com/erikbern/git-of-theseus | Software archaeology tool plotting codebase survival curves and commit half-life from `.git`. | Apache-2.0 |
 | **Pro Git — Git Internals** | https://git-scm.com/book/en/v2/Git-Internals-Plumbing-and-Porcelain | Authoritative reference on git blobs, trees, packfiles, and `.git` plumbing layout. | CC-BY-NC-SA-3.0 |
 | **Git `git-rev-parse` Plumbing** | https://git-scm.com/docs/git-rev-parse | Resolves `.git` paths (`--git-path cola-ops`), repo roots, and revision ranges in scripts. | GPL-2.0 |
+| **pygit2** | https://www.pygit2.org/ | C/`libgit2` Python bindings for high-speed offline repository object, tree, and diff inspection. | GPL-2.0-with-linking-exception |
 
 ---
 
@@ -161,6 +167,8 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **CycloneDX Python** | https://cyclonedx-python-library.readthedocs.io/ | Generates offline SBOMs (JSON/XML) for staged wheel inventories prior to airgap transfer. | Apache-2.0 |
 | **Syft** | https://github.com/anchore/syft | Single-binary SBOM generator for offline container images, wheel directories, and Linux rootfs. | Apache-2.0 |
 | **pip-licenses** | https://github.com/raimon49/pip-licenses | Exports deterministic license compliance tables for all wheels installed in an airgapped venv. | MIT |
+| **pip-tools** | https://pip-tools.readthedocs.io/ | Compiles pinned `requirements.txt` lockfiles (`pip-compile --generate-hashes`) before staging wheels. | BSD-3-Clause |
+| **tox** | https://tox.wiki/ | Reproducible isolated Python test matrix runner compatible with local offline wheelhouses. | MIT |
 
 ---
 

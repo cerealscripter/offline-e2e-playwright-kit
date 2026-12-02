@@ -166,6 +166,11 @@
     shortcut = Ctrl+Shift+Alt+3
     title = Run debugkit offline self-test suite
 
+[guitool "Debug/E2E/Offline Readiness Audit"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/debugkit.py\" offline-audit . --write-ops"
+    shortcut = Ctrl+Shift+Alt+F11
+    title = Scan code and configs for non-loopback URLs and external imports
+
 [guitool "Debug/Trace/Capture Git Trace"]
     cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/cola_bridge.py\" trace"
     shortcut = Ctrl+Shift+Alt+4
@@ -209,6 +214,11 @@
     cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/debugkit.py\" selftest"
     shortcut = Ctrl+Shift+Alt+F2
     title = Run debugkit selftest with human-readable output
+
+[guitool "Debug/Trace/Environment Diagnostics"]
+    cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/debugkit.py\" env-diag --write-ops"
+    shortcut = Ctrl+Shift+Alt+F12
+    title = Inspect local Python, git, cola-ops, and offline environment state
 
 [guitool "Debug/Impact/Diff Impact HEAD~1"]
     cmd = "python \"C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/tools/debugkit.py\" diff-impact HEAD~1 --include-worktree --write-ops"

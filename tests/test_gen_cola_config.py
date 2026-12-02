@@ -1,4 +1,4 @@
-"""Tests for tools/gen_cola_config.py and generated cola-tools.gitconfig.
+﻿"""Tests for tools/gen_cola_config.py and generated cola-tools.gitconfig.
 
 Works both under pytest (``tmp_path`` fixture) and standalone via
 ``python tests/test_gen_cola_config.py``.
@@ -49,6 +49,7 @@ def _git_config_list(cfg: Path) -> dict[str, str]:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         check=True,
     )
     out: dict[str, str] = {}
@@ -260,6 +261,8 @@ def test_subcommands_match_debugkit_and_cola_bridge() -> None:
         "trace-parse",
         "error-triage",
         "diff-impact",
+        "offline-audit",
+        "env-diag",
         "selftest",
     }
     assert used_debugkit <= debugkit_cmds, f"Unknown debugkit cmds: {used_debugkit - debugkit_cmds}"
@@ -274,6 +277,7 @@ def test_cli_roundtrip_and_dump_manifest(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         check=True,
     )
     payload = json.loads(gen_proc.stdout)
@@ -285,6 +289,7 @@ def test_cli_roundtrip_and_dump_manifest(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         check=True,
     )
     assert json.loads(ver_proc.stdout)["status"] == "verified"
@@ -294,10 +299,187 @@ def test_cli_roundtrip_and_dump_manifest(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         check=True,
     )
     dumped = json.loads(dump_proc.stdout)
     assert isinstance(dumped, list) and len(dumped) >= 40
+
+
+def test_portable_generation_and_rematerialize(tmp_path: Path) -> None:
+    portable_cfg = tmp_path / "portable.gitconfig"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--portable",
+            "--strict",
+            "--output",
+            str(portable_cfg),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    summary = json.loads(proc.stdout)
+    assert summary["portable"] is True
+    assert summary["strict"] is True
+
+    parsed = _git_config_list(portable_cfg)
+    cmds = [v for k, v in parsed.items() if k.endswith(".cmd")]
+    assert len(cmds) >= 48
+    for cmd in cmds:
+        assert "{{E2E_ROOT}}/tools/" in cmd, f"Expected portable placeholder in {cmd!r}"
+        assert str(ROOT.as_posix()) not in cmd, f"Absolute host path leaked into portable cmd: {cmd!r}"
+
+    # Verify custom portable token also round-trips
+    custom_cfg = tmp_path / "portable_custom.gitconfig"
+    _, verified = gcg.generate_config(
+        custom_cfg,
+        gcg.default_manifest(),
+        ROOT,
+        portable=True,
+        portable_token="$WORKSPACE_ROOT",
+        strict=True,
+    )
+    assert any("$WORKSPACE_ROOT/tools/debugkit.py" in v for k, v in verified.items() if k.endswith(".cmd"))
+
+
+def test_install_and_uninstall_dry_run_and_apply(tmp_path: Path) -> None:
+    fake_global = tmp_path / "global.gitconfig"
+    target_cfg = tmp_path / "cola-tools.gitconfig"
+    gcg.generate_config(target_cfg, gcg.default_manifest(), ROOT)
+
+    # Dry-run install (default) must NOT create or mutate fake_global
+    res_dry = gcg.install_include_path(target_cfg, apply=False, global_config_file=fake_global)
+    assert res_dry["action"] == "dry_run_would_install"
+    assert not fake_global.exists()
+
+    # Apply install must add forward-slash path
+    res_apply = gcg.install_include_path(target_cfg, apply=True, global_config_file=fake_global)
+    assert res_apply["action"] == "installed"
+    paths = gcg.get_installed_include_paths(fake_global)
+    assert paths == [target_cfg.resolve().as_posix()]
+    assert "\\" not in paths[0]
+
+    # Second apply must be idempotent (no duplicate)
+    res_again = gcg.install_include_path(target_cfg, apply=True, global_config_file=fake_global)
+    assert res_again["action"] == "already_installed"
+    assert gcg.get_installed_include_paths(fake_global) == [target_cfg.resolve().as_posix()]
+
+    # Dry-run uninstall must preserve include.path
+    res_un_dry = gcg.uninstall_include_path(target_cfg, apply=False, global_config_file=fake_global)
+    assert res_un_dry["action"] == "dry_run_would_uninstall"
+    assert gcg.get_installed_include_paths(fake_global) == [target_cfg.resolve().as_posix()]
+
+    # Apply uninstall via CLI (--uninstall --apply) removes entry cleanly
+    cli_un = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--output",
+            str(target_cfg),
+            "--uninstall",
+            "--apply",
+            "--global-config-file",
+            str(fake_global),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    assert json.loads(cli_un.stdout)["action"] == "uninstalled"
+    assert gcg.get_installed_include_paths(fake_global) == []
+
+    # Second uninstall is idempotent
+    res_un_again = gcg.uninstall_include_path(target_cfg, apply=True, global_config_file=fake_global)
+    assert res_un_again["action"] == "not_installed"
+
+
+def test_strict_mode_detects_missing_subcommands(tmp_path: Path) -> None:
+    # Real repo config must pass --verify-only --strict
+    ok_proc = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--output",
+            str(ROOT / "cola-tools.gitconfig"),
+            "--verify-only",
+            "--strict",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    assert json.loads(ok_proc.stdout)["strict"] is True
+
+    bad_manifest = [
+        {
+            "name": "Debug/AST/Phantom Debugkit",
+            "module": "debugkit",
+            "function": "no-such-cmd-xyz",
+            "shortcut": "Ctrl+Shift+Alt+A",
+        },
+        {
+            "name": "Debug/E2E/Phantom Bridge",
+            "module": "cola_bridge",
+            "function": "bogus-bridge-cmd",
+            "shortcut": "Ctrl+Shift+Alt+B",
+        },
+    ]
+    manifest_path = tmp_path / "bad_manifest.json"
+    manifest_path.write_text(json.dumps(bad_manifest), encoding="utf-8")
+    bad_cfg = tmp_path / "bad_strict.gitconfig"
+
+    # Non-strict generation succeeds, then --strict verification catches both missing subcommands
+    gcg.generate_config(bad_cfg, gcg.load_manifest(manifest_path), ROOT, strict=False)
+    try:
+        gcg.verify_gitconfig(bad_cfg, gcg.load_manifest(manifest_path), ROOT, strict=True)
+        raise AssertionError("Expected strict verification to fail on missing subcommands")
+    except AssertionError as exc:
+        msg = str(exc)
+        assert "no-such-cmd-xyz" in msg
+        assert "bogus-bridge-cmd" in msg
+
+    fail_proc = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--manifest",
+            str(manifest_path),
+            "--output",
+            str(bad_cfg),
+            "--verify-only",
+            "--strict",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert fail_proc.returncode != 0
+    combined = fail_proc.stdout + fail_proc.stderr
+    assert "no-such-cmd-xyz" in combined
+    assert "bogus-bridge-cmd" in combined
+
+
+def test_shortcut_count_equals_tool_count() -> None:
+    specs = gcg.default_manifest()
+    parsed = _git_config_list(ROOT / "cola-tools.gitconfig")
+    cmd_keys = [k for k in parsed if k.endswith(".cmd")]
+    shortcut_keys = [k for k in parsed if k.endswith(".shortcut")]
+    assert len(specs) == len(cmd_keys) == len(shortcut_keys) == 48
+    shortcuts = [parsed[k] for k in shortcut_keys]
+    assert len({gcg.normalize_shortcut(s) for s in shortcuts}) == len(specs)
 
 
 def _run_standalone() -> int:
@@ -320,3 +502,4 @@ def _run_standalone() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(_run_standalone())
+

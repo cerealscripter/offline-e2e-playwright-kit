@@ -463,13 +463,30 @@ Derived from [docs/SCOUT-FINDINGS.md](SCOUT-FINDINGS.md) (Sections 2 & 5) so you
 
 ---
 
+## Verification & Evidence
+
+Summary of the independent round-1 gate in [docs/VERIFY-REPORT.md](VERIFY-REPORT.md):
+
+- **PASS across all host-runnable checks:**
+  - `27/27` Python files compile cleanly (`py_compile`, `FAILS=0`).
+  - `46/46` `cola-tools.gitconfig` actions (`159` keys, `46` shortcuts, `0` duplicates, `0` forbidden shell tokens) + `9/9` `cola-e2e.gitconfig` actions (`23` keys) parse and round-trip cleanly.
+  - `37/37` `debugkit` subcommands in `cola-tools.gitconfig` match `debugkit.build_parser()` (`12` subcommand choices) and `9/9` `cola_bridge.py` subcommands match literally.
+  - Standalone runners pass offline: `tests/test_debugkit.py` (`10/10`) and `tests/test_gen_cola_config.py` (`8/8`).
+  - `mega-guide/SETUP.xlsx` and `mega-guide/dist/SETUP.xlsx` (`zipfile.testzip() = None`, `8` sheets), `manifest.json` (`9/9` SHA-256), `SHA256SUMS.txt` (`SHA256SUMS_MATCH_MANIFEST = True`), and `bundle.zip` (`13` entries, `testzip() = None`) all verified clean.
+  - AST fallback collection confirmed `18` `test_*.py` files and `62` test functions with zero duplicate names.
+- **2 Environment-Blocked Checks (`3a` & `3b`) & Exact Remediation:**
+  - `python -m pytest --collect-only -q` (repo root `3a` and `mega-guide/tests` `3b`) returned `No module named pytest` because `pytest` + Playwright plugins are not installed on the Windows evaluation host.
+  - **Remediation:** Inside the airgapped Linux VM with staged wheels, run `bash scripts/setup_offline.sh` (or `PIP_NO_INDEX=1 /opt/e2e-venv/bin/python -m pip install --no-index --find-links=/opt/wheels -r requirements.txt`), then re-run `/opt/e2e-venv/bin/python -m pytest --collect-only -q` and exercise the 46 `Debug/*` Git Cola actions against a live loopback server to verify full GUI action semantics.
+
+---
+
 ## Next References
 
 - [README.md](../README.md) — Hub overview, Quick Start, and repo map.
-- [docs/AWESOME-SOURCES.md](AWESOME-SOURCES.md) — 104 curated external tools & specs.
+- [docs/AWESOME-SOURCES.md](AWESOME-SOURCES.md) — 112 curated external tools & specs.
 - [docs/GIT-COLA-AUTOMATION.md](GIT-COLA-AUTOMATION.md) — Launch any of Phases 3, 6, 7, 10, or 11 from Git Cola's `Actions > E2E` menu.
 - [docs/GIT-COLA-AUTO.md](GIT-COLA-AUTO.md) & [tools/gen_cola_config.py](../tools/gen_cola_config.py) — 46 auto-generated `Debug/*` Git Cola actions ([cola-tools.gitconfig](../cola-tools.gitconfig)).
 - [tools/debugkit.py](../tools/debugkit.py) & [tests/test_debugkit.py](../tests/test_debugkit.py) — Pure-stdlib AST, complexity, import, forensics & JUnit triage toolkit.
 - [docs/SCOUT-FINDINGS.md](SCOUT-FINDINGS.md) — Repo gap audit, 30 citable tools, Git Cola `sh -c`/`DIRNAME` corrections & P0–P2 plan.
-- `docs/VERIFY-REPORT.md` *(Coming soon — staged locally, pending merge)* — Independent verification report.
+- [docs/VERIFY-REPORT.md](VERIFY-REPORT.md) — Independent verification report (`27/27` compile, `46/46` actions valid, `9/9` SHA-256, `2` env-blocked `pytest` checks).
 - [mega-guide/MASTER.md](../mega-guide/MASTER.md) — Architecture & reference guide (Ch. 1–9 written; Ch. 10–50 planned).
