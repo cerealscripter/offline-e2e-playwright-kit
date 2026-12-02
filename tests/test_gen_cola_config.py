@@ -517,6 +517,23 @@ def test_prompt_token_validation_and_list_actions_cli(tmp_path: Path) -> None:
     assert len(lines) == 48
     assert all(line.count("\t") == 2 for line in lines)
 
+    listing_json = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--list-actions",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    payload = json.loads(listing_json.stdout)
+    assert len(payload) == 48
+    assert all({"name", "target", "shortcut"} <= set(row) for row in payload)
+
 
 def _run_standalone() -> int:
     tests = [
