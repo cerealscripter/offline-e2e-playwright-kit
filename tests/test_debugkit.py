@@ -713,6 +713,89 @@ def test_offline_audit_fstrings_gitconfig_and_loopback(tmp_path: Path):
     assert not ({'127.0.0.2', '::1'} & hosts), hosts
 
 
+def test_deadcode_fixtures_and_entrypoints(tmp_path: Path):
+    (tmp_path / "conftest.py").write_text(
+        "import pytest\n"
+        "@pytest.fixture\n"
+        "def fixture_helper():\n    return 1\n\n"
+        "@pytest.fixture(scope='module')\n"
+        "def module_fixture():\n    return 2\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "app.py").write_text(
+        "def main():\n    return 0\n\n"
+        "def cli():\n    return 0\n\n"
+        "def custom_entry():\n    return 0\n\n"
+        "def truly_dead():\n    return 1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\n\n[project.scripts]\ndemo = "app:custom_entry"\n',
+        encoding="utf-8",
+    )
+    proc = _run_cli(["deadcode", str(tmp_path), "--format", "json"])
+    assert proc.returncode == 0
+    names = {u["name"] for u in json.loads(proc.stdout)["unreferenced"]}
+    assert "truly_dead" in names, names
+    assert not ({"fixture_helper", "module_fixture", "main", "cli", "custom_entry"} & names), names
+
+
+def test_diff_impact_risk_scores(tmp_path: Path):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "mod.py").write_text("def compute(x):\n    if x:\n        return 1\n    return 0\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_mod.py").write_text("from mod import compute\ndef test_compute():\n    assert compute(1) == 1\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    debugkit.run_git(repo, "tag", "base", check=True)
+    (repo / "mod.py").write_text("def compute(x):\n    if x:\n        return 2\n    return 0\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "fix: change", check=True)
+
+    proc = _run_cli(["diff-impact", "base", "--risk", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["symbol_risk"], data
+    top = data["symbol_risk"][0]
+    assert top["symbol"] == "compute"
+    assert top["risk_score"] >= top["complexity"]
+    assert top["test_references"] >= 1
+
+    txt = _run_cli(["diff-impact", "base", "--risk", "--repo", str(repo)])
+    assert "Symbol risk" in txt.stdout
+
+
+def test_trace_parse_validation_and_action_timing(tmp_path: Path):
+    trace = tmp_path / "git2.json.trace"
+    trace.write_text(
+        '{"event":"version","sid":"1","data":{"exe":"git"}}\n'
+        '{"broken": true\n'
+        '{"noevent": 1}\n',
+        encoding="utf-8",
+    )
+    proc = _run_cli(["trace-parse", str(trace), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["kind"] == "git-trace2"
+    assert data["json_events"] == 1
+    assert data["malformed_json_lines"] == 2
+
+    zip_path = tmp_path / "pw.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr(
+            "trace.trace",
+            json.dumps({"type": "action", "method": "click", "timestamp": 1000}) + "\n"
+            + json.dumps({"type": "action", "method": "fill", "timestamp": 1250}) + "\n",
+        )
+    zproc = _run_cli(["trace-parse", str(zip_path), "--format", "json"])
+    assert zproc.returncode == 0
+    timing = json.loads(zproc.stdout)["action_timing"]
+    assert timing["timestamp_count"] == 2
+    assert timing["span_ms"] == 250.0
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -757,6 +840,9 @@ def _run_standalone() -> int:
         test_error_triage_compare_and_log_durations,
         test_deadcode_overload_getattr_and_all_reexports,
         test_offline_audit_fstrings_gitconfig_and_loopback,
+        test_deadcode_fixtures_and_entrypoints,
+        test_diff_impact_risk_scores,
+        test_trace_parse_validation_and_action_timing,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

@@ -1035,6 +1035,36 @@ def _extract_all_exports(tree: ast.Module) -> set[str]:
     return exported
 
 
+def _collect_console_entrypoint_symbols(root: Path) -> set[str]:
+    """Read function names from pyproject script tables without external deps."""
+    out: set[str] = set()
+    candidates = [root / "pyproject.toml"]
+    if root.name != "__init__" and root.parent != root:
+        candidates.append(root.parent / "pyproject.toml")
+    for cfg in candidates:
+        if not cfg.exists():
+            continue
+        try:
+            lines = cfg.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        in_scripts = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("["):
+                in_scripts = stripped.lower() in (
+                    "[project.scripts]", "[project.gui-scripts]", "[tool.poetry.scripts]"
+                )
+                continue
+            if not in_scripts or "=" not in stripped:
+                continue
+            value = stripped.split("=", 1)[1].strip().strip('"\'')
+            name = value.split(":")[-1].strip().split(".")[-1]
+            if name.isidentifier():
+                out.add(name)
+    return out
+
+
 def _is_overload_decorator(dec: ast.AST) -> bool:
     if isinstance(dec, ast.Call):
         dec = dec.func
@@ -1071,7 +1101,9 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
                     else ("async_function" if isinstance(node, ast.AsyncFunctionDef) else "function")
                 )
                 has_decorators = bool(node.decorator_list)
+                is_fixture = any(_is_fixture_decorator(d) for d in node.decorator_list)
                 is_overload = any(_is_overload_decorator(d) for d in node.decorator_list)
+                is_entrypoint = node.name in ("main", "cli")
                 is_dunder = node.name.startswith("__") and node.name.endswith("__")
                 is_test_fn = node.name.startswith("test_") or node.name.startswith("Test")
                 exempt = (
@@ -1079,7 +1111,9 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
                     or node.name in DEADCODE_EXEMPT_NAMES
                     or node.name in exports
                     or has_decorators
+                    or is_fixture
                     or is_overload
+                    or is_entrypoint
                     or (is_test_fn and is_test_file and not include_tests)
                 )
                 definitions.append({
@@ -1108,6 +1142,8 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
                 and isinstance(node.args[1].value, str)
             ):
                 referenced_names.add(node.args[1].value)
+
+    exports.update(_collect_console_entrypoint_symbols(root))
 
     # Also treat `from mod import sym` `names` as references
     for fpath in py_files:
@@ -1734,6 +1770,7 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
     ndjson_records = 0
     loopback = {"", "localhost", "127.0.0.1", "::1"}
 
+    action_timestamps: list[float] = []
     with zipfile.ZipFile(file_path, "r") as zf:
         for info in sorted(zf.infolist(), key=lambda i: i.filename):
             entries.append({
@@ -1767,6 +1804,9 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
                         method = obj.get("method") or obj.get("apiName")
                         if method:
                             actions.append(str(method))
+                        raw_ts = obj.get("timestamp") or obj.get("startTime") or obj.get("time")
+                        if isinstance(raw_ts, (int, float)):
+                            action_timestamps.append(float(raw_ts))
                         if obj.get("error"):
                             errors.append(str(obj["error"])[:300])
                         # Inspect Playwright network snapshot URLs if present
@@ -1789,6 +1829,12 @@ def _parse_playwright_zip(file_path: Path) -> dict[str, Any]:
         "ndjson_records": ndjson_records,
         "event_types": dict(sorted(event_types.items())),
         "actions": sorted(set(actions))[:50],
+        "action_timing": {
+            "timestamp_count": len(action_timestamps),
+            "first_ms": min(action_timestamps) if action_timestamps else None,
+            "last_ms": max(action_timestamps) if action_timestamps else None,
+            "span_ms": round(max(action_timestamps) - min(action_timestamps), 3) if action_timestamps else 0.0,
+        },
         "network_url_count": len(network_urls),
         "non_loopback_hosts": sorted(non_loopback_hosts),
         "errors": errors[:25],
@@ -1967,6 +2013,8 @@ def _parse_git_trace2_text(text: str, file_path: Path) -> dict[str, Any]:
     commands: list[str] = []
     errors: list[str] = []
     events = 0
+    json_events = 0
+    malformed_json = 0
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -1976,10 +2024,13 @@ def _parse_git_trace2_text(text: str, file_path: Path) -> dict[str, Any]:
             try:
                 obj = json.loads(line)
             except json.JSONDecodeError:
+                malformed_json += 1
                 continue
             if not isinstance(obj, dict) or "event" not in obj:
+                malformed_json += 1
                 continue
             events += 1
+            json_events += 1
             ev = str(obj["event"])
             categories[ev] += 1
             data = obj.get("data")
@@ -2023,6 +2074,8 @@ def _parse_git_trace2_text(text: str, file_path: Path) -> dict[str, Any]:
         "file": str(file_path),
         "total_lines": len(text.splitlines()),
         "events": events,
+        "json_events": json_events,
+        "malformed_json_lines": malformed_json,
         "categories": dict(sorted(categories.items())),
         "commands": commands[:50],
         "errors": errors[:25],
@@ -2148,6 +2201,12 @@ def format_trace_parse(data: dict[str, Any]) -> str:
         )
         lines.append(f"Event types: {data['event_types'] or 'none'}")
         lines.append(f"Actions: {', '.join(data['actions'][:20]) if data['actions'] else 'none'}")
+        timing = data.get("action_timing", {})
+        if timing.get("timestamp_count"):
+            lines.append(
+                f"Action timestamps: {timing['timestamp_count']} events, "
+                f"span={timing['span_ms']}ms ({timing['first_ms']} -> {timing['last_ms']})"
+            )
         lines.append(
             f"Network URLs: {data.get('network_url_count', 0)} | "
             f"Non-loopback hosts: {', '.join(data.get('non_loopback_hosts', [])) or 'none'}"
@@ -2543,7 +2602,12 @@ def _scan_test_references(test_path: Path, root: Path) -> tuple[set[str], dict[s
     return all_refs, per_test, None
 
 
-def analyze_diff_impact(repo: Path, base: str = "HEAD~1", include_worktree: bool = False) -> dict[str, Any]:
+def analyze_diff_impact(
+    repo: Path,
+    base: str = "HEAD~1",
+    include_worktree: bool = False,
+    risk: bool = False,
+) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
         raise ValueError(f"Not a git repository: {repo}")
@@ -2697,7 +2761,7 @@ def analyze_diff_impact(repo: Path, base: str = "HEAD~1", include_worktree: bool
             })
 
     unmapped = sorted(set(changed_sorted) - covered_changed)
-    return {
+    result: dict[str, Any] = {
         "command": "diff-impact",
         "repo": str(git_root),
         "base": base,
@@ -2709,6 +2773,48 @@ def analyze_diff_impact(repo: Path, base: str = "HEAD~1", include_worktree: bool
         "impacted_tests": impacted,
         "unmapped_changed": unmapped,
     }
+
+    if risk and not result["empty_repo"]:
+        ref_counts: dict[str, int] = defaultdict(int)
+        for imp in impacted:
+            for sym in imp["matched_symbols"]:
+                ref_counts[sym] += 1
+        complexity_by_symbol: dict[str, int] = {}
+        for ch_file in changed_sorted:
+            p = git_root / ch_file
+            if not p.exists() or p.suffix != ".py":
+                continue
+            parsed = parse_python_file(p, git_root)
+            if parsed.tree is None:
+                continue
+            for node in ast.walk(parsed.tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    complexity_by_symbol[node.name] = max(
+                        complexity_by_symbol.get(node.name, 0), _score_function_body(node)
+                    )
+        churn_by_file: dict[str, int] = {}
+        for ch_file in changed_sorted:
+            cp = run_git(git_root, "rev-list", "--count", "HEAD", "--", ch_file)
+            churn_by_file[ch_file] = int(cp.stdout.strip()) if cp.returncode == 0 and cp.stdout.strip().isdigit() else 0
+        risk_rows: list[dict[str, Any]] = []
+        for ch_file in changed_sorted:
+            churn = churn_by_file.get(ch_file, 0)
+            for sym in symbol_map.get(ch_file, []):
+                cx = complexity_by_symbol.get(sym, 1)
+                refs = ref_counts.get(sym, 0)
+                score = cx * (1 + refs) * (1 + min(churn, 10))
+                risk_rows.append({
+                    "symbol": sym,
+                    "file": ch_file,
+                    "complexity": cx,
+                    "test_references": refs,
+                    "file_churn_commits": churn,
+                    "risk_score": score,
+                })
+        risk_rows.sort(key=lambda r: (-r["risk_score"], r["file"], r["symbol"]))
+        result["symbol_risk"] = risk_rows
+
+    return result
 
 
 def format_diff_impact(data: dict[str, Any]) -> str:
@@ -2736,6 +2842,13 @@ def format_diff_impact(data: dict[str, Any]) -> str:
             lines.append(
                 f"  - {imp['test_file']}: files={imp['matched_changed_files']} "
                 f"symbols={imp['matched_symbols']} tests={imp['matched_test_functions']}{fi_note}"
+            )
+    if data.get("symbol_risk") is not None:
+        lines.append("Symbol risk (complexity x references x churn):")
+        for rr in data["symbol_risk"][:15]:
+            lines.append(
+                f"  - {rr['risk_score']:>5} {rr['file']}::{rr['symbol']} "
+                f"(cx={rr['complexity']} refs={rr['test_references']} churn={rr['file_churn_commits']})"
             )
     if data["unmapped_changed"]:
         lines.append(f"Unmapped changed files: {', '.join(data['unmapped_changed'])}")
@@ -3054,8 +3167,8 @@ def run_selftest() -> dict[str, Any]:
         with zipfile.ZipFile(pw_zip, "w") as zf:
             zf.writestr(
                 "0-trace.trace",
-                json.dumps({"type": "action", "method": "page.goto"}) + "\n"
-                + json.dumps({"type": "event", "method": "click"}) + "\n",
+                json.dumps({"type": "action", "method": "page.goto", "timestamp": 100.0}) + "\n"
+                + json.dumps({"type": "event", "method": "click", "timestamp": 250.5}) + "\n",
             )
             zf.writestr("resources/shot.png", b"\x89PNG\r\n\x1a\n")
 
@@ -3072,12 +3185,13 @@ def run_selftest() -> dict[str, Any]:
             ("trace-parse:git", ["trace-parse", str(git_trace), "--write-ops", "--repo", str(root)], "built-in: git status"),
             ("trace-parse:git2", ["trace-parse", str(git_trace2), "--repo", str(root)], "Trace2 events:"),
             ("trace-parse:junit", ["trace-parse", str(junit_xml), "--write-ops", "--repo", str(root)], "junit-xml"),
-            ("trace-parse:pw", ["trace-parse", str(pw_zip), "--write-ops", "--repo", str(root)], "playwright-zip"),
+            ("trace-parse:pw", ["trace-parse", str(pw_zip), "--write-ops", "--repo", str(root)], "Action timestamps:"),
             ("trace-parse:coverage", ["trace-parse", str(coverage_xml), "--repo", str(root)], "coverage-xml"),
             ("trace-parse:log", ["trace-parse", str(pytest_log), "--repo", str(root)], "pytest-log"),
             ("error-triage", ["error-triage", str(junit_xml), "--write-ops", "--repo", str(root)], "AssertionError"),
             ("error-triage:log", ["error-triage", str(pytest_log), "--repo", str(root)], "DeprecationWarning"),
             ("error-triage:compare", ["error-triage", str(junit_xml), "--compare", str(junit_xml), "--repo", str(root)], "Comparison vs"),
+            ("diff-impact:risk", ["diff-impact", "v0.1.0", "--risk", "--repo", str(root)], "Symbol risk"),
             ("diff-impact", ["diff-impact", "v0.1.0", "--repo", str(root), "--write-ops"], "test_alpha.py"),
             ("offline-audit", ["offline-audit", str(root), "--write-ops", "--repo", str(root)], "Offline Readiness Audit:"),
             ("env-diag", ["env-diag", "--repo", str(root), "--write-ops"], "Env Diagnostics:"),
@@ -3243,6 +3357,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dif = sub.add_parser("diff-impact", parents=[sub_common], help="Map git diff changed Python symbols to referencing tests.")
     p_dif.add_argument("base", nargs="?", default="HEAD~1", help="Base git ref (default: HEAD~1).")
     p_dif.add_argument("--include-worktree", action="store_true", help="Include uncommitted staged/unstaged changes.")
+    p_dif.add_argument("--risk", action="store_true", help="Rank changed symbols by complexity x references x churn.")
 
     p_off = sub.add_parser("offline-audit", parents=[sub_common], help="Scan code/configs for non-loopback URLs and external imports.")
     p_off.add_argument("path", help="File or directory to audit.")
@@ -3335,7 +3450,12 @@ def main(argv: list[str] | None = None) -> int:
 
         if cmd == "diff-impact":
             repo = Path(args.repo) if args.repo else Path.cwd()
-            payload = analyze_diff_impact(repo, base=args.base, include_worktree=args.include_worktree)
+            payload = analyze_diff_impact(
+                repo,
+                base=args.base,
+                include_worktree=args.include_worktree,
+                risk=args.risk,
+            )
             _emit_result(args, payload, format_diff_impact, repo)
             return 0
 
