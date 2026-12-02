@@ -23,10 +23,10 @@ This 12-phase runbook uses **only Python 3, local `git`, Chrome / Chrome for Tes
 | 11 | Run full E2E audit pipeline | `E2E_BASE_REF=HEAD~1 python3 tools/e2e_audit.py --base HEAD~1 --base-url http://127.0.0.1:4173` |
 | 12 | Attach Playwright via CDP | `python3 -m pytest -q --no-cov --allow-cdp --cdp-url=http://127.0.0.1:9222 -k smoke` |
 | 13 | Check Python syntax across repo | `python3 -m compileall -q .` |
-| 14 | AST summary *(sibling `debugkit.py`)* | `python3 tools/debugkit.py ast-summary . --format json --json-out artifacts/ast-summary.json` |
-| 15 | Import cycle check *(sibling `debugkit.py`)* | `python3 tools/debugkit.py imports . --cycles-only` |
-| 16 | Complexity hotspots *(sibling `debugkit.py`)* | `python3 tools/debugkit.py complexity . --top 15` |
-| 17 | JUnit failure triage *(sibling `debugkit.py`)* | `python3 tools/debugkit.py error-triage artifacts/junit.xml` |
+| 14 | AST summary ([debugkit.py](../tools/debugkit.py)) | `python3 tools/debugkit.py ast-summary . --format json --json-out artifacts/ast-summary.json` |
+| 15 | Import cycle check ([debugkit.py](../tools/debugkit.py)) | `python3 tools/debugkit.py imports . --cycles-only` |
+| 16 | Complexity hotspots ([debugkit.py](../tools/debugkit.py)) | `python3 tools/debugkit.py complexity . --top 15` |
+| 17 | JUnit failure triage ([debugkit.py](../tools/debugkit.py)) | `python3 tools/debugkit.py error-triage artifacts/junit.xml` |
 | 18 | Inspect Playwright trace offline | `python3 -m playwright show-trace artifacts/trace-FAILURE.zip` |
 | 19 | Open HTML report in Chrome | `python3 tools/cola_bridge.py open-report` |
 | 20 | Build & verify portable bundle | `python3 mega-guide/tools/pipeline.py && sha256sum -c mega-guide/dist/SHA256SUMS.txt` |
@@ -388,7 +388,7 @@ cd mega-guide/dist && sha256sum -c SHA256SUMS.txt
 
 ## Debugging Cookbook (5 Symptom -> Command Recipes)
 
-Concrete, copy-paste-safe one-liners for the five most common offline incident patterns. (`tools/debugkit.py` commands require the sibling `debugkit.py` module to be synced in your workspace.)
+Concrete, copy-paste-safe one-liners for the five most common offline incident patterns using [tools/e2e_audit.py](../tools/e2e_audit.py) and [tools/debugkit.py](../tools/debugkit.py).
 
 ### Recipe 1: "Tests fail on an unfamiliar branch — tell me what changed and which tests cover it"
 
@@ -449,8 +449,9 @@ python3 tools/debugkit.py bisect-plan --good GOOD_SHA --bad HEAD
 ## Next References
 
 - [README.md](../README.md) — Hub overview, Quick Start, and repo map.
-- [docs/AWESOME-SOURCES.md](AWESOME-SOURCES.md) — 71 curated external tools & specs.
+- [docs/AWESOME-SOURCES.md](AWESOME-SOURCES.md) — 83 curated external tools & specs.
 - [docs/GIT-COLA-AUTOMATION.md](GIT-COLA-AUTOMATION.md) — Launch any of Phases 3, 6, 7, 10, or 11 from Git Cola's `Actions > E2E` menu.
-- `docs/GIT-COLA-AUTO.md` & `tools/gen_cola_config.py` *(Sibling workstream, pending merge)* — 46 auto-generated `Debug/*` Git Cola actions.
-- `docs/SCOUT-FINDINGS.md` *(Coming soon — sibling workstream)* — Repo scout findings and gap analysis.
+- [docs/GIT-COLA-AUTO.md](GIT-COLA-AUTO.md) & [tools/gen_cola_config.py](../tools/gen_cola_config.py) — 46 auto-generated `Debug/*` Git Cola actions ([cola-tools.gitconfig](../cola-tools.gitconfig)).
+- [tools/debugkit.py](../tools/debugkit.py) & [tests/test_debugkit.py](../tests/test_debugkit.py) — Pure-stdlib AST, complexity, import, forensics & JUnit triage toolkit.
+- `docs/SCOUT-FINDINGS.md` & `docs/VERIFY-REPORT.md` *(Coming soon — sibling workstream)* — Repo scout findings and independent verification report.
 - [mega-guide/MASTER.md](../mega-guide/MASTER.md) — Full 50-chapter reference and JSON schemas.

@@ -35,6 +35,8 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **pyppeteer** | https://github.com/pyppeteer/pyppeteer | Unofficial Python port of Puppeteer for teams maintaining legacy Python CDP scripts. | MIT |
 | **pytest-puppeteer** | https://pypi.org/project/pytest-puppeteer/ | Community pytest fixtures for launching or connecting Puppeteer in Python suites. | MIT |
 | **allure-pytest** | https://pypi.org/project/allure-pytest/ | Structured step/attachment adapter for rich offline test artifact archiving. | Apache-2.0 |
+| **Playwright Trace Viewer** | https://playwright.dev/python/docs/trace-viewer | Fully offline local GUI (`playwright show-trace trace.zip`) for DOM, network, and console forensics. | Apache-2.0 |
+| **pytest-rerunfailures** | https://pypi.org/project/pytest-rerunfailures/ | Isolates genuine regressions from timing flakes during offline root-cause triage. | MPL-2.0 |
 
 ---
 
@@ -48,6 +50,7 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Chrome DevTools Protocol (CDP)** | https://chromedevtools.github.io/devtools-protocol/ | Canonical protocol reference for `--remote-debugging-port=9222` inspection and tracing. | BSD-3-Clause |
 | **Chromium Command Line Switches** | https://peter.sh/experiments/chromium-command-line-switches/ | Comprehensive reference for flags like `--host-resolver-rules` and `--disable-background-networking`. | Public Reference |
 | **W3C WebDriver BiDi** | https://w3c.github.io/webdriver-bidi/ | Emerging bidirectional browser automation standard complementing CDP. | W3C Software/Document License |
+| **Chromium NetLog Viewer & net-export** | https://www.chromium.org/developers/design-documents/network-stack/netlog/ | Captures and inspects Chrome DNS/socket/route events offline to verify zero-WAN isolation. | BSD-3-Clause |
 
 ---
 
@@ -75,6 +78,13 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Semgrep** | https://semgrep.dev/docs/ | Lightweight offline rule-based AST pattern scanner for custom bug and security invariants. | LGPL-2.1 |
 | **py-spy** | https://github.com/benfred/py-spy | Sampling profiler that attaches to hung Python test processes without restarting or editing code. | MIT |
 | **Memray** | https://bloomberg.github.io/memray/ | High-resolution Python memory profiler for diagnosing leaks in long-running E2E suites. | Apache-2.0 |
+| **Python `dis` Bytecode Disassembler** | https://docs.python.org/3/library/dis.html | Stdlib bytecode inspector for debugging subtle closure, import, and evaluation bugs offline. | PSF-2.0 |
+| **Python `cProfile` & `pstats`** | https://docs.python.org/3/library/profile.html | Built-in deterministic profiler for pinpointing slow Python helpers in offline suites. | PSF-2.0 |
+| **Python `tracemalloc`** | https://docs.python.org/3/library/tracemalloc.html | Stdlib allocation tracer for identifying test-suite memory growth with zero extra packages. | PSF-2.0 |
+| **Python `modulefinder`** | https://docs.python.org/3/library/modulefinder.html | Stdlib import-dependency scanner for auditing what modules an offline script actually loads. | PSF-2.0 |
+| **Python `bdb` Debugger Framework** | https://docs.python.org/3/library/bdb.html | Stdlib debugger base supporting custom line/call tracers in airgapped VMs. | PSF-2.0 |
+| **Tach** | https://github.com/gauge-sh/tach | Fast dependency and module-boundary analyzer enforcing clean Python package layers offline. | MIT |
+| **Pylint** | https://pylint.readthedocs.io/ | Deep AST and control-flow static analyzer catching dead variables, bad signatures, and code smells. | GPL-2.0 |
 
 ---
 
@@ -130,6 +140,8 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Beautiful Soup 4 + lxml** | https://www.crummy.com/software/BeautifulSoup/bs4/doc/ | Offline HTML/DOM inspection utilities included in `requirements.txt` for static page parsing. | MIT |
 | **Hypothesis** | https://hypothesis.readthedocs.io/ | Property-based testing for pytest that deterministically shrinks failing input edge cases offline. | MPL-2.0 |
 | **pytest-benchmark** | https://pytest-benchmark.readthedocs.io/ | Micro-benchmark plugin for tracking timing regressions across offline commits with JSON export. | BSD-2-Clause |
+| **Zeal Offline Docset Browser** | https://zealdocs.org/ | Airgap-friendly offline docset viewer for consulting Python, Playwright, and HTTP docs with zero WAN. | GPL-3.0 |
+| **pip-audit** | https://pypi.org/project/pip-audit/ | Audits Python wheels against a pre-staged vulnerability DB snapshot prior to airgap transfer. | Apache-2.0 |
 
 ---
 
