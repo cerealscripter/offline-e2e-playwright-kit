@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 12-Phase Offline Debugging Playbook
+    url: https://github.com/cerealscripter/offline-e2e-playwright-kit/blob/main/docs/DEBUGGING-PLAYBOOK.md
+    about: Check the offline broken-repo runbook before filing an issue.
+  - name: Awesome Sources & Specs
+    url: https://github.com/cerealscripter/offline-e2e-playwright-kit/blob/main/docs/AWESOME-SOURCES.md
+    about: Curated Playwright, Chrome for Testing, AST, and Git forensics links.

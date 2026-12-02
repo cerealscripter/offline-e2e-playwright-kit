@@ -1,0 +1,61 @@
+name: Bug Report (Offline E2E Kit)
+description: Report a failure, flake, network leak, or packaging bug in the offline kit.
+title: "[bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please complete the offline environment details below. Never attach credentials, internal secrets, or non-Chrome browser captures.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear, concise description of the bug and which phase/test failed.
+      placeholder: "e.g., test_route_inventory fails with TimeoutError on /dashboard when --hard-offline is enabled."
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Single-line reproduction command
+      description: Exact command used (one physical line, no secrets).
+      render: bash
+      placeholder: "python3 tools/e2e_audit.py --base HEAD~1 --base-url http://127.0.0.1:4173"
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Target environment
+      options:
+        - Airgapped x86-64 Linux VM
+        - Offline Docker container (Dockerfile)
+        - Windows host (Git Cola / Chrome for Testing)
+        - GitHub Actions offline-e2e template
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Python, Playwright & Chrome for Testing versions
+      placeholder: "Python 3.12.x | playwright 1.46.x | Chrome for Testing 131.x"
+    validations:
+      required: true
+  - type: textarea
+    id: artifacts
+    attributes:
+      label: Relevant artifact / JUnit output
+      description: Paste relevant lines from `artifacts/e2e-audit.json`, `artifacts/junit.xml`, or `artifacts/pytest.log`.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Offline & scope verification
+      options:
+        - label: Confirmed issue reproduces with `PIP_NO_INDEX=1` and `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`
+          required: true
+        - label: Confirmed Chrome / Chrome for Testing only (no Firefox, Edge, or IE)
+          required: true
+        - label: Checked `docs/DEBUGGING-PLAYBOOK.md` triage table
+          required: false

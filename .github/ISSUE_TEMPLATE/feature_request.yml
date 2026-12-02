@@ -1,0 +1,43 @@
+name: Feature Request (Offline E2E Kit)
+description: Propose a new offline test, forensic check, Git Cola action, or doc improvement.
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or debugging gap
+      description: What codebase debugging, E2E verification, or airgap workflow need does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the Python-only / Chrome-only implementation, CLI flags, or artifact schema.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Kit area
+      options:
+        - conftest.py / fixtures / offline guard
+        - tests/ (repo scan / changed-code impact)
+        - tools/ (e2e_audit.py / cola_bridge.py)
+        - Git Cola guitool config & docs
+        - mega-guide/ (MASTER.md / SETUP.xlsx / pipeline.py)
+        - Documentation / Awesome Sources / Playbook
+    validations:
+      required: true
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Offline & determinism constraints
+      options:
+        - label: Requires zero outbound WAN at runtime (wheels/stdlib only)
+          required: true
+        - label: Requires no sh/awk/sed/grep/jq/curl inside the target VM
+          required: true
+        - label: Uses Chrome / Chrome for Testing only (never Firefox, Edge, or IE)
+          required: true
