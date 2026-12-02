@@ -11,6 +11,7 @@ round-trip equality for every generated key and value.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import re
@@ -734,6 +735,19 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
     return items
 
 
+def write_checksum_manifest(directory: Path) -> Path:
+    """Write SHA256SUMS.txt for all JSON audit reports in a directory."""
+    directory = Path(directory)
+    lines = []
+    for report in sorted(directory.glob("*.json")):
+        digest = hashlib.sha256(report.read_bytes()).hexdigest()
+        lines.append(f"{digest}  {report.name}")
+    out = directory / "SHA256SUMS.txt"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    return out
+
+
 def write_json_artifact(path: Path, payload: object) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1017,6 +1031,7 @@ def verify_gitconfig(
     portable: bool = False,
     portable_token: str = DEFAULT_PORTABLE_TOKEN,
     python_path: str = DEFAULT_PYTHON_PATH,
+    rematerialize_token: str | None = None,
     strict: bool = False,
 ) -> dict[str, str]:
     expected = expected_entries(
@@ -1027,6 +1042,12 @@ def verify_gitconfig(
         python_path=python_path,
     )
     actual = parse_gitconfig_list(cfg_path)
+    if rematerialize_token:
+        root_posix = str(repo_root).replace("\\", "/").rstrip("/")
+        actual = {
+            key: value.replace(rematerialize_token, root_posix) if key.endswith(".cmd") else value
+            for key, value in actual.items()
+        }
     missing = [k for k in expected if k not in actual]
     if missing:
         raise AssertionError(f"Missing keys in {cfg_path}: {missing[:10]}")
@@ -1184,11 +1205,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Output .gitconfig path")
     ap.add_argument("--repo-root", type=Path, default=REPO_ROOT, help="Repository root path")
     ap.add_argument("--portable", action="store_true", help="Emit portable placeholder paths instead of machine paths")
-    ap.add_argument("--portable-token", default=DEFAULT_PORTABLE_TOKEN, help="Placeholder token for --portable")
+    ap.add_argument("--portable-token", default=None, help="Placeholder token for --portable; with --verify-only it rematerializes the token to the repo root")
     ap.add_argument("--python-path", default=DEFAULT_PYTHON_PATH, help="Interpreter token for every cmd (default: python; e.g. python3 or /opt/e2e-venv/bin/python)")
     ap.add_argument("--check-prompts", action="store_true", help="Audit prompt/token consistency and exit nonzero on violations")
     ap.add_argument("--diff-manifest", action="store_true", help="Compare manifest subcommands against sibling tool parsers (read-only)")
     ap.add_argument("--json-out", type=Path, default=None, help="Write audit result JSON to path (verify/check-prompts/diff-manifest)")
+    ap.add_argument("--checksum-manifest", action="store_true", help="Write SHA256SUMS.txt for JSON reports in the --json-out directory")
     ap.add_argument("--verify-only", action="store_true", help="Verify existing config without writing")
     ap.add_argument("--strict", action="store_true", help="Verify every cmd subcommand exists in target tool parser")
     ap.add_argument("--install", action="store_true", help="Add output file to global git include.path (dry-run unless --apply)")
@@ -1204,6 +1226,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.install and args.uninstall:
         ap.error("Choose either --install or --uninstall, not both.")
 
+    token = args.portable_token or DEFAULT_PORTABLE_TOKEN
+
     if args.manifest:
         raw_specs = load_manifest(args.manifest)
     else:
@@ -1213,6 +1237,8 @@ def main(argv: list[str] | None = None) -> int:
         report = check_prompts(raw_specs)
         if args.json_out:
             write_json_artifact(args.json_out, report)
+            if args.checksum_manifest:
+                write_checksum_manifest(args.json_out.parent)
         if args.json:
             print(json.dumps(report, indent=2))
         else:
@@ -1228,6 +1254,8 @@ def main(argv: list[str] | None = None) -> int:
         drift = diff_manifest(raw_specs, args.repo_root)
         if args.json_out:
             write_json_artifact(args.json_out, drift)
+            if args.checksum_manifest:
+                write_checksum_manifest(args.json_out.parent)
         if args.json:
             print(json.dumps(drift, indent=2))
         else:
@@ -1280,8 +1308,11 @@ def main(argv: list[str] | None = None) -> int:
             specs,
             args.repo_root,
             portable=args.portable,
-            portable_token=args.portable_token,
+            portable_token=token,
             python_path=args.python_path,
+            rematerialize_token=(
+                token if (args.verify_only and args.portable_token and not args.portable) else None
+            ),
             strict=args.strict,
         )
         summary = {
@@ -1291,6 +1322,7 @@ def main(argv: list[str] | None = None) -> int:
             "tools": len(specs),
             "keys": len(actual),
             "portable": args.portable,
+            "portable_token": token if args.portable_token else None,
             "python_path": args.python_path,
             "strict": args.strict,
         }
@@ -1300,7 +1332,7 @@ def main(argv: list[str] | None = None) -> int:
             specs,
             args.repo_root,
             portable=args.portable,
-            portable_token=args.portable_token,
+            portable_token=token,
             python_path=args.python_path,
             strict=args.strict,
         )
@@ -1317,6 +1349,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.json_out:
         write_json_artifact(args.json_out, summary)
+        if args.checksum_manifest:
+            write_checksum_manifest(args.json_out.parent)
         print(f"[gen-cola-config] JSON artifact -> {args.json_out}")
     if args.json:
         print(json.dumps(summary, indent=2))

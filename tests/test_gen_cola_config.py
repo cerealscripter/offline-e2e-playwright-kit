@@ -5,6 +5,7 @@ Works both under pytest (``tmp_path`` fixture) and standalone via
 """
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import re
@@ -433,6 +434,68 @@ def test_python_path_absolute_venv(tmp_path: Path) -> None:
         "/opt/e2e-venv/bin/python ",
         "py_venv.gitconfig",
     )
+
+
+def test_verify_only_external_portable_token(tmp_path: Path) -> None:
+    external = tmp_path / "external.gitconfig"
+    gcg.generate_config(
+        external,
+        gcg.default_manifest(),
+        ROOT,
+        portable=True,
+        portable_token="{{TOKEN}}",
+    )
+    raw = external.read_text(encoding="utf-8")
+    assert "{{TOKEN}}/tools/debugkit.py" in raw
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--verify-only",
+            "--portable-token",
+            "{{TOKEN}}",
+            "--output",
+            str(external),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["status"] == "verified"
+    assert payload["portable_token"] == "{{TOKEN}}"
+    assert payload["tools"] == 48
+    # Original on-disk config unchanged by in-memory rematerialization
+    assert external.read_text(encoding="utf-8") == raw
+
+
+def test_checksum_manifest_correctness(tmp_path: Path) -> None:
+    artifact = tmp_path / "cola-verify.json"
+    subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--verify-only",
+            "--strict",
+            "--json-out",
+            str(artifact),
+            "--checksum-manifest",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    sums = tmp_path / "SHA256SUMS.txt"
+    assert sums.exists()
+    digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    lines = [line for line in sums.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert lines == [f"{digest}  cola-verify.json"]
 
 
 def test_json_out_writes_valid_artifact(tmp_path: Path) -> None:

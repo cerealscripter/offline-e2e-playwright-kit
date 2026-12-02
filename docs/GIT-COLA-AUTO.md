@@ -88,6 +88,18 @@ python3 /workspace/playwright-offline-e2e/tools/gen_cola_config.py --verify-only
 
 All three artifacts share a common `tools` count (48) and `ok` boolean; verify adds `status`/`keys`, prompts adds `violations`/`counts`, drift adds `configured`/`parser`/`total_drift`. No network calls are made — only local `git config --file --list` and parser introspection.
 
+Add `--checksum-manifest` to any `--json-out` run to write `<dir>/SHA256SUMS.txt` with `sha256  filename` lines for every JSON report in that directory (verifiable with `Get-FileHash` / `sha256sum -c`):
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --strict --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-verify.json" --checksum-manifest
+```
+
+To audit an externally generated portable config, pass the token used inside it with `--verify-only`; it is rematerialized to `--repo-root` in memory for the round-trip check (the file on disk is not modified):
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --verify-only --portable-token "{{TOKEN}}" --output "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\external.gitconfig" --json
+```
+
 ---
 
 ## 2. Portable Config & Windows-to-Linux Container Re-Run
