@@ -258,6 +258,8 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
         "loops": 0,
         "excepts": 0,
         "asserts": 0,
+        "bare_excepts": 0,
+        "broad_excepts": 0,
     })
     files_report: list[dict[str, Any]] = []
     flags: list[dict[str, Any]] = []
@@ -342,8 +344,24 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
                 counts["loops"] += 1
             elif isinstance(node, ast.ExceptHandler):
                 counts["excepts"] += 1
+                if node.type is None:
+                    totals["bare_excepts"] += 1
+                    flags.append({
+                        "file": parsed.rel_path,
+                        "line": node.lineno,
+                        "kind": "bare-except",
+                        "detail": "except: with no exception type",
+                    })
+                elif isinstance(node.type, ast.Name) and node.type.id in ("Exception", "BaseException"):
+                    totals["broad_excepts"] += 1
+                    flags.append({
+                        "file": parsed.rel_path,
+                        "line": node.lineno,
+                        "kind": "broad-except",
+                        "detail": f"except {node.type.id}: catches nearly everything",
+                    })
 
-        # Pass 2: flag asserts and dangerous calls (including resolved module/symbol aliases).
+        # Pass 2: flag dangerous calls (including resolved module/symbol aliases).
         for node in ast.walk(parsed.tree):
             if isinstance(node, ast.Assert):
                 totals["asserts"] += 1
@@ -486,7 +504,7 @@ def format_ast_summary(data: dict[str, Any]) -> str:
             f"Files: {t['files']} (parsed={t['parsed_files']}, errors={t['error_files']}) | "
             f"Functions: {t['functions']} (async={t['async_functions']}) | "
             f"Classes: {t['classes']} | Imports: {t['imports']} | "
-            f"Loops: {t['loops']} | Excepts: {t['excepts']}"
+            f"Loops: {t['loops']} | Excepts: {t['excepts']} (bare={t['bare_excepts']}, broad={t['broad_excepts']})"
         ),
     ]
     if data["flag_counts"]:
@@ -777,6 +795,25 @@ def _find_cycles_tarjan_and_simple(graph: dict[str, list[str]]) -> list[list[str
     return cycles
 
 
+def _longest_import_chains(graph: dict[str, list[str]], limit: int = 10) -> list[list[str]]:
+    chains: list[list[str]] = []
+    for start in sorted(graph):
+        best = [start]
+        stack: list[list[str]] = [[start]]
+        while stack:
+            path = stack.pop()
+            if len(path) > len(best):
+                best = path
+            if len(path) >= 32:
+                continue
+            for nxt in graph.get(path[-1], []):
+                if nxt not in path:
+                    stack.append(path + [nxt])
+        chains.append(best)
+    chains.sort(key=lambda p: (-len(p), p))
+    return chains[:limit]
+
+
 def analyze_imports(target: Path) -> dict[str, Any]:
     root, py_files, warnings = iter_python_files(target)
     errors: list[dict[str, str]] = []
@@ -911,6 +948,7 @@ def analyze_imports(target: Path) -> dict[str, Any]:
 
     graph_dict = {k: sorted(v) for k, v in sorted(local_graph.items())}
     cycles = _find_cycles_tarjan_and_simple(graph_dict)
+    longest_chains = _longest_import_chains(graph_dict)
 
     return {
         "command": "imports",
@@ -918,6 +956,8 @@ def analyze_imports(target: Path) -> dict[str, Any]:
         "local_modules": sorted(local_modules),
         "local_graph": graph_dict,
         "cycles": cycles,
+        "longest_chains": longest_chains,
+        "max_chain_depth": max((len(c) for c in longest_chains), default=0),
         "stdlib": sorted(stdlib_used),
         "external": sorted(external_used),
         "files": per_file,
@@ -943,6 +983,11 @@ def format_imports(data: dict[str, Any]) -> str:
             lines.append("  ! " + " -> ".join(cyc))
     else:
         lines.append("Cycles detected: none")
+    lines.append(f"Max local import chain depth: {data['max_chain_depth']}")
+    if data.get("longest_chains"):
+        lines.append("Longest import chains:")
+        for chain in data["longest_chains"][:5]:
+            lines.append("  " + " -> ".join(chain))
     lines.append("Local edges:")
     any_edge = False
     for mod, deps in data["local_graph"].items():
@@ -2757,7 +2802,15 @@ def run_selftest() -> dict[str, Any]:
             "    import subprocess as sp\n"
             "    sp.run(['echo', 'hi'], shell=True)\n"
             "    getattr(sp, 'run')(['x'])\n"
-            "    __import__('json')\n",
+            "    __import__('json')\n"
+            "    try:\n"
+            "        pass\n"
+            "    except:\n"
+            "        pass\n"
+            "    try:\n"
+            "        pass\n"
+            "    except Exception:\n"
+            "        pass\n",
             encoding="utf-8",
         )
         (pkg / "beta.py").write_text(
@@ -2851,8 +2904,10 @@ def run_selftest() -> dict[str, Any]:
         checks: list[tuple[str, list[str], str]] = [
             ("ast-summary", ["ast-summary", str(root), "--write-ops", "--repo", str(root)], "Flagged constructs:"),
             ("ast-summary:security", ["ast-summary", str(pkg / "alpha.py"), "--format", "json"], "shell=True"),
+            ("ast-summary:excepts", ["ast-summary", str(pkg / "alpha.py"), "--format", "json"], "bare-except"),
             ("complexity", ["complexity", str(pkg), "--write-ops", "--repo", str(root)], "nest="),
             ("imports", ["imports", str(pkg), "--write-ops", "--repo", str(root)], "Cycles detected:"),
+            ("imports:chains", ["imports", str(pkg), "--format", "json"], "max_chain_depth"),
             ("deadcode", ["deadcode", str(root), "--write-ops", "--repo", str(root)], "unused_helper"),
             ("git-forensics", ["git-forensics", "--repo", str(root), "--write-ops"], "File ownership"),
             ("bisect-plan", ["bisect-plan", "v0.1.0", "HEAD", "--repo", str(root), "--write-ops"], "git -C"),

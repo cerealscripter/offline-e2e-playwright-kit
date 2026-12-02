@@ -146,6 +146,8 @@ def test_imports_graph_cycles_and_classification(tmp_path: Path):
     jproc = _run_cli(["imports", str(pkg), "--format", "json"])
     data = json.loads(jproc.stdout)
     assert data["cycles"], "expected cycle between mypkg.a and mypkg.b"
+    assert data["max_chain_depth"] >= 2, data
+    assert any(len(chain) >= 2 for chain in data["longest_chains"]), data
     assert "json" in data["stdlib"]
     assert "pathlib" in data["stdlib"]
     assert "nonexistent_ext_pkg" in data["external"]
@@ -396,7 +398,15 @@ def test_ast_summary_security_flags(tmp_path: Path):
         "    sh('echo hi')\n"
         "    os.system('ls')\n"
         "    getattr(sp, 'run')(['x'])\n"
-        "    __import__('json')\n",
+        "    __import__('json')\n"
+        "    try:\n"
+        "        pass\n"
+        "    except:\n"
+        "        pass\n"
+        "    try:\n"
+        "        pass\n"
+        "    except Exception:\n"
+        "        pass\n",
         encoding="utf-8",
     )
     proc = _run_cli(["ast-summary", str(src), "--format", "json"])
@@ -408,6 +418,10 @@ def test_ast_summary_security_flags(tmp_path: Path):
     assert kinds.get("shell", 0) >= 2, kinds
     assert kinds.get("dynamic_call", 0) >= 1
     assert kinds.get("dynamic_import", 0) >= 1
+    assert kinds.get("bare-except", 0) >= 1
+    assert kinds.get("broad-except", 0) >= 1
+    assert data["totals"]["bare_excepts"] >= 1
+    assert data["totals"]["broad_excepts"] >= 1
 
 
 def test_complexity_nesting_and_file_hotspots(tmp_path: Path):
