@@ -6,7 +6,7 @@
 [![Framework](https://img.shields.io/badge/E2E-Playwright%20%2B%20pytest-2ead33.svg)](pyproject.toml)
 [![Git Cola](https://img.shields.io/badge/Git%20Cola-guitool%20actions-f05032.svg)](docs/GIT-COLA-AUTOMATION.md)
 [![CI](https://img.shields.io/badge/CI-offline%20template-64748b.svg)](.github/workflows/offline-e2e.yml)
-[![Awesome Sources](https://img.shields.io/badge/awesome-sources%20(55%2B)-8b5cf6.svg)](docs/AWESOME-SOURCES.md)
+[![Awesome Sources](https://img.shields.io/badge/awesome-sources%20(71)-8b5cf6.svg)](docs/AWESOME-SOURCES.md)
 
 **Airgapped, Python-only Playwright + pytest E2E testing, codebase forensics, and Git Cola automation kit for Chrome for Testing — zero outbound network at runtime.**
 
@@ -23,7 +23,7 @@
 - [Git Cola Integration](#git-cola-integration)
 - [3-Layer Offline Isolation](#3-layer-offline-isolation)
 - [Environment Variables & CLI Reference](#environment-variables--cli-reference)
-- [Awesome Sources](#awesome-sources)
+- [Awesome Sources](#awesome-sources) *(71 curated, categorized, licensed references)*
 - [CI Status Note](#ci-status-note)
 - [Contributing & License](#contributing--license)
 
@@ -91,9 +91,11 @@ playwright-offline-e2e/
 │   ├── test_repo_scan.py            # Repo structure, route inventory, a11y, zero-WAN, offline tests
 │   └── test_code_changes.py         # Git diff impact mapping, changed route smoke, worktree hygiene
 ├── docs/
-│   ├── DEBUGGING-PLAYBOOK.md        # 12-phase runbook: "I just got this repo, it's broken, offline"
-│   ├── AWESOME-SOURCES.md           # 55+ curated, categorized, licensed references & specs
-│   └── GIT-COLA-AUTOMATION.md       # Canonical Git Cola guitool setup, quoting rules & Playwright/Puppeteer guide
+│   ├── DEBUGGING-PLAYBOOK.md        # 12-phase runbook + 5-recipe Debugging Cookbook
+│   ├── AWESOME-SOURCES.md           # 71 curated, categorized, licensed references & specs
+│   ├── GIT-COLA-AUTOMATION.md       # Canonical Git Cola guitool setup, quoting rules & Playwright/Puppeteer guide
+│   ├── GIT-COLA-AUTO.md             # (Sibling workstream) Auto-generated 46-action Debug/* Git Cola guide
+│   └── SCOUT-FINDINGS.md            # (Coming soon — sibling workstream) Repo scout & research findings
 ├── mega-guide/
 │   ├── MASTER.md                    # 50-chapter offline E2E, analysis & migration reference
 │   ├── SETUP.xlsx                   # Pure-stdlib generated multi-sheet configuration workbook
@@ -132,6 +134,32 @@ python3 mega-guide/tools/pipeline.py
 
 For deep architecture internals, JSON schemas, and the 100-item operational checklist, see [mega-guide/MASTER.md](mega-guide/MASTER.md).
 
+### Pure-Stdlib Codebase Forensics (`tools/debugkit.py` — Sibling Workstream)
+
+When `tools/debugkit.py` is synced/merged in your workspace, run zero-dependency AST, complexity, import-cycle, dead-code, git-forensics, and diff-impact scans directly with Python 3.10+ (one physical line each):
+
+```bash
+python3 tools/debugkit.py ast-summary . --format json --json-out artifacts/ast-summary.json
+```
+
+```bash
+python3 tools/debugkit.py complexity . --top 15
+```
+
+```bash
+python3 tools/debugkit.py imports . --cycles-only
+```
+
+```bash
+python3 tools/debugkit.py error-triage artifacts/junit.xml
+```
+
+```bash
+python3 tools/debugkit.py diff-impact --base HEAD~1
+```
+
+> **Sibling deliverables status:** `tools/debugkit.py` (staged locally, pending merge to `origin/main`), `tests/test_debugkit.py` *(Coming soon)*, and `docs/SCOUT-FINDINGS.md` *(Coming soon)*.
+
 ---
 
 ## Git Cola Integration
@@ -140,7 +168,17 @@ Launch any offline Playwright, Puppeteer, CDP, or `pytest` audit directly from G
 
 - **Canonical Setup & Bridge Guide:** [docs/GIT-COLA-AUTOMATION.md](docs/GIT-COLA-AUTOMATION.md) — covers `guitool.*` keys, injected env vars (`GIT_GUITOOL`, `FILENAME`, `CUR_BRANCH`, `ARGS`, `REVISION`), gitconfig quoting traps, `tools/cola_bridge.py`, and Playwright vs Puppeteer over CDP.
 - **Included Config Pack:** [cola-e2e.gitconfig](cola-e2e.gitconfig) — 9 ready-to-include actions (`E2E/Run/Full Suite`, `E2E/Run/Smoke`, `E2E/Run/Selected File`, `E2E/Changed/Audit Branch`, `E2E/Chrome/Probe CDP`, `E2E/Chrome/Playwright via CDP`, `E2E/Report/Open in Chrome`, `E2E/Debug/Show Env`, `E2E/Debug/Git Trace`).
-- **Generated Config Docs:** When generated Git Cola tool packs are present in your workspace (`docs/GIT-COLA-AUTO.md`, `cola-tools.gitconfig`, `tools/gen_cola_config.py`), include them alongside `cola-e2e.gitconfig` via `git config --global --add include.path`.
+- **Generated Config Docs (Sibling Workstream):** `docs/GIT-COLA-AUTO.md`, `cola-tools.gitconfig`, and `tools/gen_cola_config.py` (staged locally, pending merge; `tests/test_gen_cola_config.py` *Coming soon*) auto-generate and round-trip verify 46 `[guitool "Debug/..."]` actions across `Debug/AST/`, `Debug/Git/`, `Debug/E2E/`, `Debug/Trace/`, and `Debug/Impact/`.
+
+Copy-paste install/regenerate (PowerShell, single physical line each):
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --json
+```
+
+```powershell
+git config --global --add include.path "C:/Users/zacha/OneDrive/Documents/Default Project/playwright-offline-e2e/cola-tools.gitconfig"
+```
 
 Quick install on Windows (single physical line):
 
@@ -181,7 +219,7 @@ This kit enforces strict local-only execution across three independent layers so
 
 Looking for the underlying specs, static-analysis tools, git forensics utilities, OOXML references, or Awesome lists behind this kit?
 
-See **[docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md)** — a curated, categorized catalog of **55+ citable resources** covering Playwright/pytest/Puppeteer, Chrome for Testing & CDP, Python AST/static analysis, Git forensics, Git Cola actions, OOXML/XLSX specs, offline/airgap testing, and Awesome standards.
+See **[docs/AWESOME-SOURCES.md](docs/AWESOME-SOURCES.md)** — a curated, categorized catalog of **71 citable resources** covering Playwright/pytest/Puppeteer, Chrome for Testing & CDP, Python AST/static analysis/call graphs, Git forensics, Git Cola actions, OOXML/XLSX specs, offline/airgap testing, and Awesome standards.
 
 ---
 

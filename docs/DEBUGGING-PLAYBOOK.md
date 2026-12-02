@@ -359,9 +359,71 @@ cd mega-guide/dist && sha256sum -c SHA256SUMS.txt
 
 ---
 
+## Debugging Cookbook (5 Symptom -> Command Recipes)
+
+Concrete, copy-paste-safe one-liners for the five most common offline incident patterns. (`tools/debugkit.py` commands require the sibling `debugkit.py` module to be synced in your workspace.)
+
+### Recipe 1: "Tests fail on an unfamiliar branch — tell me what changed and which tests cover it"
+
+```bash
+E2E_BASE_REF=origin/main python3 tools/e2e_audit.py --base origin/main --base-url http://127.0.0.1:4173
+```
+
+With `tools/debugkit.py` (`diff-impact` maps git diff Python symbols directly to referencing test files):
+
+```bash
+python3 tools/debugkit.py diff-impact --base origin/main --format json --json-out artifacts/diff-impact.json
+```
+
+### Recipe 2: "A Python module crashes or hangs on import — find cycles, risky calls, and complexity hotspots"
+
+```bash
+python3 tools/debugkit.py imports . --cycles-only
+```
+
+```bash
+python3 tools/debugkit.py complexity . --top 15
+```
+
+### Recipe 3: "Suite failed with 12 errors in CI/VM — group failures by root cause and rank slowest tests"
+
+```bash
+python3 tools/debugkit.py error-triage artifacts/junit.xml --format json --json-out artifacts/error-triage.json
+```
+
+Or inspect the Playwright execution trace ZIP for a single failing browser test locally:
+
+```bash
+python3 -m playwright show-trace artifacts/trace-FAILURE.zip
+```
+
+### Recipe 4: "App passes online on dev laptop, fails in the airgapped VM"
+
+Run the strict 3-layer offline invariant check and inspect attempted outbound hosts:
+
+```bash
+python3 -m pytest -q --no-cov -k "zero_external_requests or offline_behavior" --base-url=http://127.0.0.1:4173
+```
+
+### Recipe 5: "Worked 20 commits ago — find the exact commit and author churn hotspot"
+
+Generate a deterministic bisect plan and inspect churn/bus-factor hotspots:
+
+```bash
+python3 tools/debugkit.py git-forensics . --format json --json-out artifacts/git-forensics.json
+```
+
+```bash
+python3 tools/debugkit.py bisect-plan --good GOOD_SHA --bad HEAD
+```
+
+---
+
 ## Next References
 
 - [README.md](../README.md) — Hub overview, Quick Start, and repo map.
-- [docs/AWESOME-SOURCES.md](AWESOME-SOURCES.md) — 55+ curated external tools & specs.
+- [docs/AWESOME-SOURCES.md](AWESOME-SOURCES.md) — 71 curated external tools & specs.
 - [docs/GIT-COLA-AUTOMATION.md](GIT-COLA-AUTOMATION.md) — Launch any of Phases 3, 6, 7, 10, or 11 from Git Cola's `Actions > E2E` menu.
+- `docs/GIT-COLA-AUTO.md` & `tools/gen_cola_config.py` *(Sibling workstream, pending merge)* — 46 auto-generated `Debug/*` Git Cola actions.
+- `docs/SCOUT-FINDINGS.md` *(Coming soon — sibling workstream)* — Repo scout findings and gap analysis.
 - [mega-guide/MASTER.md](../mega-guide/MASTER.md) — Full 50-chapter reference and JSON schemas.

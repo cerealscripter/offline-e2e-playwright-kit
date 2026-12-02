@@ -67,6 +67,14 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Vulture** | https://github.com/jendrikseipp/vulture | Finds dead code, unused imports, and unreferenced functions via Python AST analysis. | MIT |
 | **Coverage.py** | https://coverage.readthedocs.io/ | Core line/branch measurement engine behind `--cov` and `artifacts/coverage.xml`. | Apache-2.0 |
 | **Import Linter (Grimp)** | https://import-linter.readthedocs.io/ | Enforces architectural module boundaries using static Python import graphs. | BSD-2-Clause |
+| **tree-sitter** | https://tree-sitter.github.io/tree-sitter/ | Incremental polyglot parser for analyzing JS/TS/HTML/CSS alongside Python offline. | MIT |
+| **py-tree-sitter** | https://github.com/tree-sitter/py-tree-sitter | Python bindings for `tree-sitter` enabling multi-language CST queries in pure Python scripts. | MIT |
+| **Astroid** | https://pylint.readthedocs.io/projects/astroid/en/latest/ | Inference-augmented Python AST library used for deeper symbol and type resolution. | LGPL-2.1 |
+| **Lizard** | https://github.com/terryyin/lizard | Zero-dependency cyclomatic complexity, NLOC, and parameter-count analyzer across Python/JS/C. | MIT |
+| **PyCG** | https://github.com/vitsalis/PyCG | Practical static call-graph generator for Python repositories without executing untrusted code. | Apache-2.0 |
+| **Semgrep** | https://semgrep.dev/docs/ | Lightweight offline rule-based AST pattern scanner for custom bug and security invariants. | LGPL-2.1 |
+| **py-spy** | https://github.com/benfred/py-spy | Sampling profiler that attaches to hung Python test processes without restarting or editing code. | MIT |
+| **Memray** | https://bloomberg.github.io/memray/ | High-resolution Python memory profiler for diagnosing leaks in long-running E2E suites. | Apache-2.0 |
 
 ---
 
@@ -82,6 +90,8 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **GitPython** | https://gitpython.readthedocs.io/ | Programmatic Python interface to git objects when stdlib `subprocess` needs higher-level APIs. | BSD-3-Clause |
 | **PyDriller** | https://pydriller.readthedocs.io/ | Python framework for mining git commits, diffs, complexity deltas, and bug-fix churn. | Apache-2.0 |
 | **Gitleaks** | https://github.com/gitleaks/gitleaks | Single-binary secret scanner to ensure test fixtures and artifacts contain zero credentials. | MIT |
+| **git-filter-repo** | https://github.com/newren/git-filter-repo | Fast, safe git history analyzer and rewriting tool for inspecting or stripping oversized blobs. | MIT |
+| **pre-commit** | https://pre-commit.com/ | Local-only cached git hook framework for enforcing offline formatting and smoke gates pre-push. | MIT |
 
 ---
 
@@ -118,6 +128,8 @@ A curated, citable catalog of tools, specifications, documentation, and referenc
 | **Reproducible Builds Project** | https://reproducible-builds.org/docs/ | Best practices for deterministic timestamps (`TZ=UTC`), `PYTHONHASHSEED=0`, and checksums. | CC-BY-SA-4.0 / GPL-3.0 |
 | **Playwright Docker Images** | https://playwright.dev/python/docs/docker | Official container dependency baselines for headless Chromium / Chrome system libraries. | Apache-2.0 |
 | **Beautiful Soup 4 + lxml** | https://www.crummy.com/software/BeautifulSoup/bs4/doc/ | Offline HTML/DOM inspection utilities included in `requirements.txt` for static page parsing. | MIT |
+| **Hypothesis** | https://hypothesis.readthedocs.io/ | Property-based testing for pytest that deterministically shrinks failing input edge cases offline. | MPL-2.0 |
+| **pytest-benchmark** | https://pytest-benchmark.readthedocs.io/ | Micro-benchmark plugin for tracking timing regressions across offline commits with JSON export. | BSD-2-Clause |
 
 ---
 

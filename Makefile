@@ -18,7 +18,7 @@ export LC_ALL := C.UTF-8
 export PYTHONHASHSEED := 0
 export NO_COLOR := 1
 
-.PHONY: help wheels install-offline collect smoke repo-scan changes audit ast-check cdp-probe open-report bundle clean-artifacts
+.PHONY: help wheels install-offline collect smoke repo-scan changes audit ast-check debugkit-ast debugkit-forensics gen-cola-config cdp-probe open-report bundle clean-artifacts
 
 help:
 	@echo "Offline E2E Playwright Kit targets (Python-only inside strict VMs):"
@@ -30,6 +30,9 @@ help:
 	@echo "  make changes          - Run changed-code impact tests against $(BASE_REF)"
 	@echo "  make audit            - Run full tools/e2e_audit.py pipeline"
 	@echo "  make ast-check        - Pure-stdlib Python syntax + compileall check"
+	@echo "  make debugkit-ast     - Run tools/debugkit.py ast-summary & complexity (when present)"
+	@echo "  make debugkit-forensics - Run tools/debugkit.py git-forensics & diff-impact (when present)"
+	@echo "  make gen-cola-config  - Regenerate & verify cola-tools.gitconfig (when present)"
 	@echo "  make cdp-probe        - Probe offline Chrome for Testing CDP at $(CDP_URL)"
 	@echo "  make open-report      - Open artifacts/report.html in Chrome for Testing"
 	@echo "  make bundle           - Rebuild SETUP.xlsx and mega-guide/dist/bundle.zip"
@@ -59,6 +62,17 @@ audit:
 
 ast-check:
 	$(PYTHON) -m compileall -q .
+
+debugkit-ast:
+	$(PYTHON) tools/debugkit.py ast-summary .
+	$(PYTHON) tools/debugkit.py complexity . --top 15
+
+debugkit-forensics:
+	$(PYTHON) tools/debugkit.py git-forensics .
+	$(PYTHON) tools/debugkit.py diff-impact --base $(BASE_REF)
+
+gen-cola-config:
+	$(PYTHON) tools/gen_cola_config.py --json
 
 cdp-probe:
 	$(PYTHON) tools/cola_bridge.py cdp-probe
