@@ -30,6 +30,14 @@ Apply globally (forward-slash path, no duplicates):
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --install --apply --json
 ```
 
+### Audit prompt/token consistency (`--check-prompts`)
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --check-prompts --json
+```
+
+Returns JSON with `total_violations` and per-action details; exit code is `1` if any action with `argprompt`/`revprompt` lacks its `"$ARGS"`/`"$REVISION"` token, or if a prompt-free action references one. `cola_bridge` actions are exempt from the token-presence rule because the bridge reads those env vars directly.
+
 ### List all generated actions (name + target)
 
 ```powershell

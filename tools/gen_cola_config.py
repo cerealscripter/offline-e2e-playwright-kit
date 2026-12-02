@@ -598,6 +598,12 @@ def normalize_shortcut(shortcut: str) -> str:
 
 
 def resolve_module_script(module: str, repo_root: Path) -> Path:
+    rel = MODULE_FILES.get(module, module).lstrip("/")
+    # Preserve POSIX-style absolute roots (e.g. /opt/e2e) verbatim; Windows
+    # Path.resolve() would otherwise rewrite them to C:\opt\e2e.
+    repo_posix = str(repo_root).replace("\\", "/")
+    if repo_posix.startswith("/"):
+        return Path(repo_posix.rstrip("/") + "/" + rel)
     if module in MODULE_FILES:
         return (repo_root.resolve() / MODULE_FILES[module]).resolve()
     candidate = Path(module)
@@ -726,6 +732,47 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
                         "debugkit cannot read Git Cola env vars on its own"
                     )
     return items
+
+
+def check_prompts(specs: Iterable[ToolSpec]) -> dict[str, object]:
+    """Audit prompt/token consistency across a manifest.
+
+    - A prompt (argprompt/revprompt) should reach the CLI as "$ARGS"/"$REVISION".
+      cola_bridge actions are exempt from presence checks because the bridge
+      reads those variables directly from os.environ.
+    - No action without a prompt should reference those tokens.
+    """
+    violations: list[str] = []
+    counts = {"argprompt": 0, "revprompt": 0, "token_without_prompt": 0, "missing_token": 0}
+    for spec in specs:
+        all_args = " ".join(spec.extra_args)
+        has_args_token = "$ARGS" in all_args
+        has_revision_token = "$REVISION" in all_args
+
+        if spec.argprompt is not None:
+            counts["argprompt"] += 1
+            if spec.module == "debugkit" and not has_args_token:
+                violations.append(f"{spec.name}: argprompt without $ARGS token")
+                counts["missing_token"] += 1
+        elif has_args_token:
+            violations.append(f"{spec.name}: $ARGS token without argprompt")
+            counts["token_without_prompt"] += 1
+
+        if spec.revprompt is not None:
+            counts["revprompt"] += 1
+            if spec.module == "debugkit" and not has_revision_token:
+                violations.append(f"{spec.name}: revprompt without $REVISION token")
+                counts["missing_token"] += 1
+        elif has_revision_token:
+            violations.append(f"{spec.name}: $REVISION token without revprompt")
+            counts["token_without_prompt"] += 1
+
+    return {
+        "ok": not violations,
+        "violations": violations,
+        "counts": counts,
+        "total_violations": len(violations),
+    }
 
 
 def expected_entries(
@@ -1101,6 +1148,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--portable", action="store_true", help="Emit portable placeholder paths instead of machine paths")
     ap.add_argument("--portable-token", default=DEFAULT_PORTABLE_TOKEN, help="Placeholder token for --portable")
     ap.add_argument("--python-path", default=DEFAULT_PYTHON_PATH, help="Interpreter token for every cmd (default: python; e.g. python3 or /opt/e2e-venv/bin/python)")
+    ap.add_argument("--check-prompts", action="store_true", help="Audit prompt/token consistency and exit nonzero on violations")
     ap.add_argument("--verify-only", action="store_true", help="Verify existing config without writing")
     ap.add_argument("--strict", action="store_true", help="Verify every cmd subcommand exists in target tool parser")
     ap.add_argument("--install", action="store_true", help="Add output file to global git include.path (dry-run unless --apply)")
@@ -1116,8 +1164,25 @@ def main(argv: list[str] | None = None) -> int:
     if args.install and args.uninstall:
         ap.error("Choose either --install or --uninstall, not both.")
 
-    specs = load_manifest(args.manifest) if args.manifest else default_manifest()
-    specs = validate_manifest(specs)
+    if args.manifest:
+        raw_specs = load_manifest(args.manifest)
+    else:
+        raw_specs = default_manifest()
+
+    if args.check_prompts:
+        report = check_prompts(raw_specs)
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print(
+                f"[gen-cola-config] prompt check: {report['total_violations']} violations "
+                f"({report['counts']['argprompt']} argprompt, {report['counts']['revprompt']} revprompt)"
+            )
+            for line in report["violations"]:
+                print("  - " + line)
+        return 0 if report["ok"] else 1
+
+    specs = validate_manifest(raw_specs)
 
     if args.dump_manifest:
         print(json.dumps([s.to_dict() for s in specs], indent=2))

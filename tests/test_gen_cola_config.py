@@ -435,6 +435,89 @@ def test_python_path_absolute_venv(tmp_path: Path) -> None:
     )
 
 
+def test_check_prompts_default_manifest() -> None:
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"), "--check-prompts", "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    assert payload["total_violations"] == 0
+    assert payload["counts"]["argprompt"] > 0
+    assert payload["counts"]["revprompt"] > 0
+
+
+def test_check_prompts_detects_violations(tmp_path: Path) -> None:
+    bad = [
+        {
+            "name": "Debug/Git/Missing Token",
+            "module": "debugkit",
+            "function": "git-forensics",
+            "argprompt": "Base ref",
+        },
+        {
+            "name": "Debug/E2E/Orphan Token",
+            "module": "debugkit",
+            "function": "status",
+            "extra_args": ['"$ARGS"', '"$REVISION"'],
+        },
+    ]
+    manifest = tmp_path / "prompt_manifest.json"
+    manifest.write_text(json.dumps(bad), encoding="utf-8")
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(TOOLS_DIR / "gen_cola_config.py"),
+            "--manifest",
+            str(manifest),
+            "--check-prompts",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert proc.returncode != 0
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is False
+    assert payload["total_violations"] == 3
+    joined = " ".join(payload["violations"])
+    assert "Missing Token" in joined and "Orphan Token" in joined
+
+
+def test_portable_rematerialize_with_python3_roundtrip(tmp_path: Path) -> None:
+    portable_cfg = tmp_path / "remat_source.gitconfig"
+    gcg.generate_config(
+        portable_cfg,
+        gcg.default_manifest(),
+        ROOT,
+        portable=True,
+        python_path="python3",
+    )
+    text = portable_cfg.read_text(encoding="utf-8")
+    assert "{{E2E_ROOT}}/tools/" in text
+
+    remat_cfg = tmp_path / "remat_linux.gitconfig"
+    remat_cfg.write_text(text.replace("{{E2E_ROOT}}", "/opt/e2e"), encoding="utf-8")
+
+    parsed = _git_config_list(remat_cfg)
+    expected = gcg.expected_entries(
+        gcg.default_manifest(),
+        Path("/opt/e2e"),
+        python_path="python3",
+    )
+    assert parsed == expected
+    cmds = [v for k, v in parsed.items() if k.endswith(".cmd")]
+    assert len(cmds) == 48
+    assert all(c.startswith('python3 "/opt/e2e/tools/') for c in cmds)
+
+
 def test_install_handles_backslash_stored_paths(tmp_path: Path) -> None:
     fake_global = tmp_path / "global.gitconfig"
     target_cfg = tmp_path / "cola-tools.gitconfig"
