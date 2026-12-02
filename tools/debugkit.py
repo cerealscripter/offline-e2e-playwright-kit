@@ -1506,6 +1506,10 @@ def analyze_deadcode(target: Path, include_tests: bool = False) -> dict[str, Any
             if isinstance(node, ast.ImportFrom):
                 for alias in node.names:
                     referenced_names.add(alias.name)
+                    if parsed.path.name == "__init__.py":
+                        exports.add(alias.name)
+                        if alias.asname:
+                            exports.add(alias.asname)
 
     attr_reads: set[str] = set()
     class_attr_candidates: list[dict[str, Any]] = []
@@ -3597,6 +3601,7 @@ def analyze_diff_impact(
     risk: bool = False,
     coverage_path: Path | None = None,
     priority: bool = False,
+    test_churn: bool = False,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
@@ -3872,6 +3877,19 @@ def analyze_diff_impact(
         priorities.sort(key=lambda p: (-p["priority_score"], p["test_file"]))
         result["test_priorities"] = priorities
 
+    if test_churn and not result.get("empty_repo"):
+        churn_ranking: list[dict[str, Any]] = []
+        for imp in impacted:
+            cp = run_git(git_root, "rev-list", "--count", "HEAD", "--", imp["test_file"])
+            commits = int(cp.stdout.strip()) if cp.returncode == 0 and cp.stdout.strip().isdigit() else 0
+            churn_ranking.append({
+                "test_file": imp["test_file"],
+                "test_churn_commits": commits,
+                "confidence": imp.get("confidence", "unknown"),
+            })
+        churn_ranking.sort(key=lambda r: (-r["test_churn_commits"], r["test_file"]))
+        result["test_churn_ranking"] = churn_ranking
+
     return result
 
 
@@ -3908,6 +3926,12 @@ def format_diff_impact(data: dict[str, Any]) -> str:
             lines.append(
                 f"  - {rr['risk_score']:>5} {rr['file']}::{rr['symbol']} "
                 f"(cx={rr['complexity']} refs={rr['test_references']} churn={rr['file_churn_commits']})"
+            )
+    if data.get("test_churn_ranking"):
+        lines.append("Test churn ranking:")
+        for r in data["test_churn_ranking"][:15]:
+            lines.append(
+                f"  - {r['test_file']}: commits={r['test_churn_commits']} confidence={r['confidence']}"
             )
     if data.get("test_priorities"):
         lines.append("Test execution priority (ranked):")
@@ -4096,6 +4120,24 @@ def analyze_env_diag(repo: Path) -> dict[str, Any]:
         "NO_COLOR",
     )
     offline_env = {k: os.environ.get(k) for k in env_keys}
+    recommended = {
+        "PIP_NO_INDEX": "1",
+        "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1",
+        "TZ": "UTC",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "PYTHONHASHSEED": "0",
+        "NO_COLOR": "1",
+    }
+    env_diff = [
+        {
+            "key": k,
+            "recommended": v,
+            "current": offline_env.get(k),
+            "status": "OK" if offline_env.get(k) == v else "DIFF",
+        }
+        for k, v in sorted(recommended.items())
+    ]
     posture: list[dict[str, str]] = []
 
     def add_check(name: str, ok: bool, detail: str) -> None:
@@ -4147,6 +4189,8 @@ def analyze_env_diag(repo: Path) -> dict[str, Any]:
         "cwd": str(Path.cwd()),
         "offline_env": offline_env,
         "offline_posture": posture,
+        "offline_recommended": recommended,
+        "offline_env_diff": env_diff,
     }
 
 
@@ -4163,6 +4207,11 @@ def format_env_diag(data: dict[str, Any]) -> str:
     lines.append("Offline posture:")
     for chk in data.get("offline_posture", []):
         lines.append(f"  [{chk['status']}] {chk['check']}: {chk['detail']}")
+    lines.append("Offline env recommended values (current vs recommended):")
+    for d in data.get("offline_env_diff", []):
+        lines.append(
+            f"  [{d['status']}] {d['key']}: current={d['current']!r} recommended={d['recommended']!r}"
+        )
     return "\n".join(lines)
 
 
@@ -4528,6 +4577,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dif.add_argument("--risk", action="store_true", help="Rank changed symbols by complexity x references x churn.")
     p_dif.add_argument("--coverage", default=None, help="Optional Cobertura coverage.xml for changed-symbol coverage gaps.")
     p_dif.add_argument("--priority", action="store_true", help="Rank impacted tests by execution priority.")
+    p_dif.add_argument("--test-churn", action="store_true", help="Rank referencing tests by their own git churn.")
 
     p_off = sub.add_parser("offline-audit", parents=[sub_common], help="Scan code/configs for non-loopback URLs and external imports.")
     p_off.add_argument("path", help="File or directory to audit.")
@@ -4666,6 +4716,7 @@ def main(argv: list[str] | None = None) -> int:
                 risk=args.risk,
                 coverage_path=Path(args.coverage) if args.coverage else None,
                 priority=args.priority,
+                test_churn=args.test_churn,
             )
             _emit_result(args, payload, format_diff_impact, repo)
             return 0

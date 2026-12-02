@@ -1739,6 +1739,70 @@ def test_git_forensics_conventional_compliance(tmp_path: Path):
     assert "Conventional commits:" in txt.stdout
 
 
+def test_diff_impact_test_churn_ranking(tmp_path: Path):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / "mod.py").write_text("def target():\n    return 1\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_hot.py").write_text(
+        "from mod import target\ndef test_hot():\n    assert target() == 1\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_cold.py").write_text(
+        "from mod import target\ndef test_cold():\n    assert target() == 1\n",
+        encoding="utf-8",
+    )
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: initial", check=True)
+    debugkit.run_git(repo, "tag", "base", check=True)
+    for i in range(2):
+        (repo / "tests" / "test_hot.py").write_text(
+            f"from mod import target\ndef test_hot():\n    assert target() == {i + 2}\n",
+            encoding="utf-8",
+        )
+        debugkit.run_git(repo, "add", ".", check=True)
+        debugkit.run_git(repo, "commit", "-m", f"test: hot churn {i}", check=True)
+    (repo / "mod.py").write_text("def target():\n    return 9\n", encoding="utf-8")
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "fix: change target", check=True)
+    proc = _run_cli(["diff-impact", "base", "--test-churn", "--repo", str(repo), "--format", "json"])
+    assert proc.returncode == 0
+    ranking = json.loads(proc.stdout)["test_churn_ranking"]
+    assert ranking[0]["test_file"] == "tests/test_hot.py", ranking
+    assert ranking[0]["test_churn_commits"] >= 3
+    txt = _run_cli(["diff-impact", "base", "--test-churn", "--repo", str(repo)])
+    assert "Test churn ranking" in txt.stdout
+
+
+def test_deadcode_cross_module_reexport_alias(tmp_path: Path):
+    (tmp_path / "core.py").write_text(
+        "def public_api():\n    return 1\n\n"
+        "def private_api():\n    return 2\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "__init__.py").write_text(
+        "from core import public_api as renamed_api\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["deadcode", str(tmp_path), "--format", "json"])
+    assert proc.returncode == 0
+    names = {u["name"] for u in json.loads(proc.stdout)["unreferenced"]}
+    assert "public_api" not in names, names
+    assert "private_api" in names, names
+
+
+def test_env_diag_recommended_values_block(tmp_path: Path):
+    proc = _run_cli(["env-diag", "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["offline_recommended"]["PIP_NO_INDEX"] == "1"
+    assert any(d["key"] == "TZ" and d["recommended"] == "UTC" for d in data["offline_env_diff"])
+    txt = _run_cli(["env-diag"])
+    assert "Offline env recommended values" in txt.stdout
+    assert "PIP_NO_INDEX" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1829,6 +1893,9 @@ def _run_standalone() -> int:
         test_trace_parse_screenshot_outliers,
         test_complexity_bool_op_hint,
         test_git_forensics_conventional_compliance,
+        test_diff_impact_test_churn_ranking,
+        test_deadcode_cross_module_reexport_alias,
+        test_env_diag_recommended_values_block,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0
