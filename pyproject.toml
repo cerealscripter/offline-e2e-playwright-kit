@@ -1,0 +1,58 @@
+[build-system]
+requires = []
+build-backend = ""
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+  "-ra",
+  "--strict-markers",
+  "--strict-config",
+  "--tb=short",
+  "--durations=15",
+  "--maxfail=0",
+  "--browser=chrome",
+  "--browser-channel=chrome",
+  "--video=on",
+  "--screenshot=only-on-failure",
+  "--trace=retain-on-failure",
+  "--output=artifacts",
+  "--junitxml=artifacts/junit.xml",
+  "--html=artifacts/report.html",
+  "--self-contained-html",
+  "--cov=.",
+  "--cov-report=term-missing:skip-covered",
+  "--cov-report=xml:artifacts/coverage.xml",
+  "--timeout=60",
+]
+markers = [
+  "e2e: end-to-end browser test",
+  "smoke: fast critical-path check",
+  "repo: repository-structure inspection",
+  "changes: changed-code impact test",
+  "offline: must pass with zero outbound network",
+  "slow: long-running scan",
+]
+filterwarnings = [
+  "ignore::DeprecationWarning",
+  "ignore::PendingDeprecationWarning",
+  "error::pytest.PytestUnknownMarkWarning",
+]
+log_cli = true
+log_cli_level = "INFO"
+log_file = "artifacts/pytest.log"
+log_file_level = "DEBUG"
+
+[tool.coverage.run]
+branch = true
+source = ["."]
+omit = ["tests/*", "tools/*", "conftest.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+precision = 2
