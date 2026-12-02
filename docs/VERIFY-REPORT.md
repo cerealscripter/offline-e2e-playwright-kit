@@ -300,3 +300,25 @@ Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/dat
 **Notes:** all green at final check; one transient debugkit test failure during in-flight writes resolved on immediate re-run (39/39). In-flight uncommitted at final check: `docs/GIT-COLA-AUTO.md`, `tools/debugkit.py`, `tools/gen_cola_config.py`, `tests/test_debugkit.py` — all compile and pass. Residual P2: pytest unavailable; BOM in `tests/test_gen_cola_config.py`.
 
 **NEXT:** round 12 — re-run battery; confirm in-flight edits landed; re-check 57/57, 48/165, 53/gen + 39/debugkit + 28/28 selftest, bootstrap, report-summary, manifest, git sync. Stop only on explicit human STOP.
+
+---
+
+# ROUND 12 SNAPSHOT — 2026-12-01 (HEAD 274eeb4 -> 2d35303)
+
+Scope honored: no WSL/DA-Ubuntu/Ubuntu-24.04, no Firefox/Edge/IE interaction/data, no DataAnnotation, no recursive home enumeration, no VM/container. Chrome allowed. Read-only except this report (bootstrap JSONs only under `$env:TEMP\opencode`).
+
+| Check | Result | Exact command + output excerpt |
+|-------|--------|--------------------------------|
+| 12-1 DIRNAME | PASS | `$env:DIRNAME='x'; py -3 tools/cola_bridge.py status` -> `"dirname": "x",` |
+| 12-2 gitconfigs + 57/57 | PASS | `cola-e2e.gitconfig rc=0 pairs=23 cmds=9 shorts=0 dupnames=0 dupshorts=0 bad=0 inline=0`; `cola-tools.gitconfig rc=0 pairs=165 cmds=48 shorts=48 dupnames=0 dupshorts=0 bad=0 inline=0`; `TOTAL_CMDS=57 PYTHON_ONLY=57 SHELL_HITS=0` |
+| 12-3 py_compile | PASS | `PY_COMPILE_TOTAL=27 FAILS=0` |
+| 12-4 standalone tests + selftest | PASS | gen `ALL 57 TESTS PASSED RC=0`; debugkit `Summary: 42/42 passed, 0 failed RC=0` (also re-confirmed at final HEAD 2d35303); selftest `DebugKit Selftest v1.0.0: 28/28 PASS, 0 FAIL RC=0`. No transient failures this round. |
+| 12-5 audits | PASS | verify `48 tools, 165 keys` RC=0; prompts `0 violations (5 argprompt, 2 revprompt)` RC=0; drift `0 entries` RC=0; checksum `48 tools, 165 keys` RC=0 |
+| 12-6 bootstrap empty dir + report-summary | PASS | `--bootstrap-reports $env:TEMP\opencode\cola-audit-r12 --clean-audit-dir` -> `BOOT_RC=0`, 5 artifacts; `--report-summary --report-dir ...` -> `verify PASS 48 tools, 165 keys`, `prompts PASS 0 violations`, `drift PASS 0 drift entries`, `manifest PASS 48 tools, digest ok`, `RC=0` |
+| 12-7 checksum / XLSX / bundle | PASS | `MANIFEST entries=9 MISMATCHES=[]`; `SHA256SUMS_MATCH=True`; `SETUP.xlsx testzip=None sheets=8` (both); `BUNDLE testzip=None entries=13` |
+| 12-8 pytest collection | BLOCKED | `py -3 -m pytest --collect-only -q` -> `No module named pytest` (host env) |
+| 12-9 git sync | PASS | `AHEAD_BEHIND= 0 0`, remote `cerealscripter/offline-e2e-playwright-kit`; no push by verifier |
+
+**Notes:** all green; no transient failures. In-flight uncommitted at final check: ` M tools/debugkit.py` — compiles and its tests pass (42/42). Earlier in-flight files (`docs/GIT-COLA-AUTO.md`, `tests/test_gen_cola_config.py`, `tools/gen_cola_config.py`) landed during the round. Residual P2: pytest unavailable on host; UTF-8 BOM in `tests/test_gen_cola_config.py`.
+
+**NEXT:** round 13 — re-run battery at then-current HEAD; confirm last in-flight edit landed; re-check 57/57, 48/165, 57/42 tests + 28/28 selftest, bootstrap, report-summary, manifest, git sync. Stop only on explicit human STOP.
