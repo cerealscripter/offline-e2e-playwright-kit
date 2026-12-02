@@ -70,6 +70,14 @@ Reads the four reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.jso
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json"
 ```
 
+Add `--checksum-manifest` to the final summary step to pin all JSON reports present in `--report-dir` at that moment, including `cola-summary.json` itself:
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json" --checksum-manifest
+```
+
+Caveat: `SHA256SUMS.txt` reflects the `*.json` files present when that step runs. Reports written **after** it are not covered — re-run the checksum step (or the whole chain) after adding reports. Tampering with any pinned report, including the summary, produces a digest mismatch.
+
 Full local-only CI chain — clean stale reports, emit all four artifacts, then summarize (one physical PowerShell line, no network):
 
 ```powershell

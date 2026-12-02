@@ -436,6 +436,70 @@ def test_python_path_absolute_venv(tmp_path: Path) -> None:
     )
 
 
+def test_summary_artifact_included_in_checksum_manifest(tmp_path: Path) -> None:
+    snapshot = tmp_path / "cola-manifest-snapshot.json"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--emit-manifest", str(snapshot), "--checksum-manifest"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    for name, payload in {
+        "cola-verify.json": {"ok": True, "status": "verified", "tools": 48, "keys": 165},
+        "cola-prompts.json": {"ok": True, "tools": 48, "total_violations": 0},
+        "cola-drift.json": {"ok": True, "tools": 48, "total_drift": 0},
+    }.items():
+        (tmp_path / name).write_text(json.dumps(payload), encoding="utf-8")
+    summary = tmp_path / "cola-summary.json"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(tmp_path),
+         "--json-out", str(summary), "--checksum-manifest"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    lines = (tmp_path / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+    digests = {name: digest for digest, name in (line.split("  ", 1) for line in lines)}
+    assert set(digests) == {
+        "cola-manifest-snapshot.json",
+        "cola-verify.json",
+        "cola-prompts.json",
+        "cola-drift.json",
+        "cola-summary.json",
+    }
+    assert digests["cola-summary.json"] == hashlib.sha256(summary.read_bytes()).hexdigest()
+
+
+def test_tampered_summary_detected_by_checksum(tmp_path: Path) -> None:
+    snapshot = tmp_path / "cola-manifest-snapshot.json"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--emit-manifest", str(snapshot), "--checksum-manifest"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    (tmp_path / "cola-verify.json").write_text(
+        json.dumps({"ok": True, "status": "verified", "tools": 48, "keys": 165}), encoding="utf-8"
+    )
+    (tmp_path / "cola-prompts.json").write_text(
+        json.dumps({"ok": True, "tools": 48, "total_violations": 0}), encoding="utf-8"
+    )
+    (tmp_path / "cola-drift.json").write_text(
+        json.dumps({"ok": True, "tools": 48, "total_drift": 0}), encoding="utf-8"
+    )
+    summary = tmp_path / "cola-summary.json"
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--report-dir", str(tmp_path),
+         "--json-out", str(summary), "--checksum-manifest"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    stored = (tmp_path / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+    expected = next(line for line in stored if line.endswith("  cola-summary.json"))
+    payload = json.loads(summary.read_text(encoding="utf-8"))
+    payload["checks"]["verify"]["ok"] = False
+    summary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    actual = f"{hashlib.sha256(summary.read_bytes()).hexdigest()}  cola-summary.json"
+    assert expected != actual
+
+
 def test_report_summary_json_out_artifact(tmp_path: Path) -> None:
     snapshot = tmp_path / "cola-manifest-snapshot.json"
     subprocess.run(
