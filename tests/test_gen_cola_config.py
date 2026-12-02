@@ -1260,6 +1260,57 @@ def test_diff_manifest_drift_detection() -> None:
     assert "cola_bridge:brand-new-bridge-cmd" in report["parser_but_unconfigured"]
 
 
+def test_check_prompts_cola_bridge_env_exemption(tmp_path: Path) -> None:
+    manifest = tmp_path / "bridge_ok.json"
+    manifest.write_text(json.dumps([
+        {
+            "name": "Debug/E2E/Audit Changed Branch",
+            "module": "cola_bridge",
+            "function": "e2e-changed",
+            "argprompt": "Base ref (e.g. HEAD~1 or origin/main)",
+            "shortcut": "Ctrl+Shift+Alt+X",
+        }
+    ]), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--manifest", str(manifest), "--check-prompts", "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is True
+    assert payload["total_violations"] == 0
+    assert payload["counts"]["argprompt"] == 1
+    # Generation also accepts this action (no token required for bridge)
+    subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--manifest", str(manifest), "--output", str(tmp_path / "bridge.gitconfig")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+
+
+def test_check_prompts_flags_orphan_token_on_bridge(tmp_path: Path) -> None:
+    manifest = tmp_path / "bridge_orphan.json"
+    manifest.write_text(json.dumps([
+        {
+            "name": "Debug/E2E/Orphan Bridge Token",
+            "module": "cola_bridge",
+            "function": "status",
+            "extra_args": ['"$ARGS"', '"$REVISION"'],
+            "shortcut": "Ctrl+Shift+Alt+Y",
+        }
+    ]), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--manifest", str(manifest), "--check-prompts", "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is False
+    assert payload["total_violations"] == 2
+    assert all("without" in item and "prompt" in item for item in payload["violations"])
+
+
 def test_check_prompts_default_manifest() -> None:
     proc = subprocess.run(
         [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"), "--check-prompts", "--json"],

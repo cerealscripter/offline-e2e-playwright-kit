@@ -120,6 +120,23 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 
 Returns JSON with `total_violations` and per-action details; exit code is `1` if any action with `argprompt`/`revprompt` lacks its `"$ARGS"`/`"$REVISION"` token, or if a prompt-free action references one. `cola_bridge` actions are exempt from the token-presence rule because the bridge reads those env vars directly.
 
+Compliant `cola_bridge` action — prompt without an `"$ARGS"` token (the bridge reads `os.environ["ARGS"]`):
+
+```json
+[
+  {
+    "name": "Debug/E2E/Audit Changed Branch",
+    "module": "cola_bridge",
+    "function": "e2e-changed",
+    "argprompt": "Base ref (e.g. HEAD~1 or origin/main)",
+    "shortcut": "Ctrl+Shift+Alt+X",
+    "title": "Audit changed code"
+  }
+]
+```
+
+The equivalent `debugkit` action would need `"extra_args": ["\"$ARGS\""]` because debugkit does not read the injected env itself.
+
 ### List all generated actions (name + target)
 
 ```powershell
