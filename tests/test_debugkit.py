@@ -1295,6 +1295,68 @@ def test_bisect_plan_skip_guidance(tmp_path: Path):
     assert "Skip guidance" in txt.stdout
 
 
+def test_error_triage_failure_clusters(tmp_path: Path):
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        '<testsuite name="s" tests="3" failures="3" errors="0" time="1">'
+        '  <testcase classname="tests.test_a" name="test_one" time="0.1">'
+        '    <failure type="AssertionError" message="assert failed">tb</failure></testcase>'
+        '  <testcase classname="tests.test_a" name="test_two" time="0.1">'
+        '    <failure type="AssertionError" message="assert failed">tb</failure></testcase>'
+        '  <testcase classname="tests.test_b" name="test_three" time="0.1">'
+        '    <failure type="TimeoutError" message="timeout">tb</failure></testcase>'
+        '</testsuite>',
+        encoding="utf-8",
+    )
+    proc = _run_cli(["error-triage", str(junit), "--format", "json"])
+    assert proc.returncode == 0
+    clusters = {c["source"]: c for c in json.loads(proc.stdout)["failure_clusters"]}
+    assert clusters["tests.test_a"]["failure_count"] == 2
+    assert clusters["tests.test_a"]["dominant_messages"][0]["count"] == 2
+    assert clusters["tests.test_b"]["failure_count"] == 1
+    txt = _run_cli(["error-triage", str(junit)])
+    assert "Failure clusters by source" in txt.stdout
+
+
+def test_git_forensics_blob_path_risk(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    big = repo / "big.bin"
+    big.write_bytes(b"X" * 5000)
+    debugkit.run_git(repo, "add", ".", check=True)
+    debugkit.run_git(repo, "commit", "-m", "feat: add large blob", check=True)
+    proc = _run_cli([
+        "git-forensics", "--blob-risk", "--blob-threshold", "1000",
+        "--repo", str(repo), "--format", "json",
+    ])
+    assert proc.returncode == 0
+    risks = json.loads(proc.stdout)["blob_path_risks"]
+    assert any(r["path"] == "big.bin" and r["bytes"] >= 5000 for r in risks), risks
+    txt = _run_cli([
+        "git-forensics", "--blob-risk", "--blob-threshold", "1000", "--repo", str(repo),
+    ])
+    assert "Large-blob path risks" in txt.stdout
+
+
+def test_offline_audit_telemetry_patterns(tmp_path: Path):
+    (tmp_path / "app.py").write_text(
+        "DSN = 'https://sentry.io/123'\n"
+        "GA = 'https://www.google-analytics.com/collect'\n"
+        "DD = 'datadoghq.eu'\n"
+        "UDP = 'udp://localhost:8125'\n"
+        "OTLP = 'http://127.0.0.1:4317'\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["offline-audit", str(tmp_path), "--format", "json"])
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    labels = {t["pattern"] for t in data["telemetry_findings"]}
+    assert {"sentry", "google-analytics", "datadog", "statsd", "otlp"} <= labels, labels
+    txt = _run_cli(["offline-audit", str(tmp_path)])
+    assert "Telemetry/DNS endpoint signals" in txt.stdout
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -1364,6 +1426,9 @@ def _run_standalone() -> int:
         test_ast_summary_async_blocking_calls,
         test_imports_license_hints,
         test_bisect_plan_skip_guidance,
+        test_error_triage_failure_clusters,
+        test_git_forensics_blob_path_risk,
+        test_offline_audit_telemetry_patterns,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

@@ -1541,6 +1541,8 @@ def analyze_git_forensics(
     trend_window: int = 10,
     overlap: bool = False,
     exit_risk: bool = False,
+    blob_risk: bool = False,
+    blob_threshold: int = 100000,
 ) -> dict[str, Any]:
     git_root = resolve_git_root(repo)
     if git_root is None:
@@ -1895,6 +1897,18 @@ def analyze_git_forensics(
         risks.sort(key=lambda r: (r["kind"], r["author"]))
         result["author_exit_risks"] = risks[:top]
 
+    if blob_risk and not result.get("empty_repo"):
+        result["blob_path_risks"] = [
+            {
+                "path": blob["path"],
+                "bytes": blob["bytes"],
+                "oid": blob["oid"],
+                "reason": f"historical blob exceeds {blob_threshold} bytes",
+            }
+            for blob in large_blobs
+            if blob["bytes"] > blob_threshold
+        ]
+
     return result
 
 
@@ -1966,6 +1980,10 @@ def format_git_forensics(data: dict[str, Any]) -> str:
         lines.append("Author exit-risk signals:")
         for r in data["author_exit_risks"][:10]:
             lines.append(f"  - {r['author']} [{r['kind']}]: {r['detail']}")
+    if data.get("blob_path_risks") is not None:
+        lines.append("Large-blob path risks:")
+        for b in data["blob_path_risks"][:10]:
+            lines.append(f"  - {b['path']}: {b['bytes']} bytes ({b['oid']}) — {b['reason']}")
     return "\n".join(lines)
 
 
@@ -2889,6 +2907,34 @@ def _analyze_error_triage_single(junit_path: Path, top: int = 10) -> dict[str, A
 
     slowest = sorted(all_cases, key=lambda c: (-c["time"], c["test"]))[:top]
 
+    failure_clusters: dict[str, dict[str, Any]] = {}
+    for tc in root.iter("testcase"):
+        elems = list(tc.iter("failure")) + list(tc.iter("error"))
+        if not elems:
+            continue
+        key = tc.attrib.get("classname") or tc.attrib.get("name") or "<unknown>"
+        detail = elems[0].attrib.get("message", "") or (elems[0].text or "")
+        cluster = failure_clusters.setdefault(key, {
+            "source": key,
+            "failure_count": 0,
+            "messages": {},
+            "tests": [],
+        })
+        cluster["failure_count"] += len(elems)
+        norm = _normalize_error_message(detail)
+        cluster["messages"][norm] = cluster["messages"].get(norm, 0) + 1
+        name = tc.attrib.get("name", "")
+        if name and name not in cluster["tests"]:
+            cluster["tests"].append(name)
+    clusters_out = []
+    for key, cl in failure_clusters.items():
+        dominant = sorted(cl["messages"].items(), key=lambda x: (-x[1], x[0]))[:3]
+        cl["dominant_messages"] = [{"message": m, "count": c} for m, c in dominant]
+        cl.pop("messages", None)
+        cl["tests"].sort()
+        clusters_out.append(cl)
+    clusters_out.sort(key=lambda c: (-c["failure_count"], c["source"]))
+
     return {
         "command": "error-triage",
         "file": str(junit_path),
@@ -2899,6 +2945,7 @@ def _analyze_error_triage_single(junit_path: Path, top: int = 10) -> dict[str, A
             "unique_root_causes": len(root_causes),
         },
         "root_causes": root_causes[:top],
+        "failure_clusters": clusters_out[:top],
         "all_root_causes": root_causes,
         "passing_tests": sorted(passing_tests),
         "slowest_tests": slowest,
@@ -3040,6 +3087,11 @@ def format_error_triage(data: dict[str, Any]) -> str:
             )
     else:
         lines.append("Top root causes: none (all passing)")
+    if data.get("failure_clusters"):
+        lines.append("Failure clusters by source:")
+        for cl in data["failure_clusters"][:10]:
+            dom = ", ".join(f"{m['message']}({m['count']}x)" for m in cl["dominant_messages"][:2])
+            lines.append(f"  - {cl['source']}: {cl['failure_count']} failures | dominant: {dom}")
     lines.append("Slowest tests:")
     for sc in data["slowest_tests"]:
         lines.append(f"  - {sc['time']:>7.3f}s  {sc['test']}")
@@ -3519,6 +3571,15 @@ def _is_loopback_host(host: str) -> bool:
     return False
 
 
+_TELEMETRY_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("google-analytics", r"google-analytics|googletagmanager|gtag\("),
+    ("sentry", r"sentry(?:\.io|_dsn|[-.]cdn)?"),
+    ("datadog", r"datadoghq|datadog"),
+    ("statsd", r"statsd|udp://|:\s*8125\b"),
+    ("otlp", r":\s*4317\b|opentelemetry"),
+)
+
+
 _CODE_CONFIG_EXTS: frozenset[str] = frozenset({
     ".py", ".sh", ".toml", ".json", ".yml", ".yaml", ".ini", ".cfg", ".gitconfig",
 })
@@ -3546,6 +3607,7 @@ def analyze_offline_audit(target: Path, include_docs: bool = False) -> dict[str,
 
     base = target.parent if target.is_file() else target
     url_findings: list[dict[str, Any]] = []
+    telemetry_findings: list[dict[str, Any]] = []
     for fp in sorted(files_to_scan, key=lambda p: _rel_posix(p, base)):
         rel = _rel_posix(fp, base)
         try:
@@ -3569,6 +3631,14 @@ def analyze_offline_audit(target: Path, include_docs: bool = False) -> dict[str,
             url_findings.append({"file": rel, "line": line_no, "host": host, "url": url[:160]})
 
         for lineno, line in enumerate(text.splitlines(), 1):
+            for label, pattern in _TELEMETRY_PATTERNS:
+                if re.search(pattern, line, flags=re.IGNORECASE):
+                    telemetry_findings.append({
+                        "file": rel,
+                        "line": lineno,
+                        "pattern": label,
+                        "detail": line.strip()[:160],
+                    })
             for m in _URL_RE.finditer(line):
                 record_url(m.group(0), lineno)
 
@@ -3599,6 +3669,7 @@ def analyze_offline_audit(target: Path, include_docs: bool = False) -> dict[str,
     # External import check on Python files
     imp_data = analyze_imports(target) if (target.is_dir() or target.suffix == ".py") else {"external": []}
     url_findings.sort(key=lambda r: (r["file"], r["line"], r["host"], r["url"]))
+    telemetry_findings.sort(key=lambda r: (r["file"], r["line"], r["pattern"]))
     hosts = sorted({u["host"] for u in url_findings})
 
     return {
@@ -3608,6 +3679,8 @@ def analyze_offline_audit(target: Path, include_docs: bool = False) -> dict[str,
         "non_loopback_url_count": len(url_findings),
         "non_loopback_hosts": hosts,
         "external_python_imports": imp_data.get("external", []),
+        "telemetry_finding_count": len(telemetry_findings),
+        "telemetry_findings": telemetry_findings[:100],
         "url_findings": url_findings[:100],
     }
 
@@ -3622,7 +3695,10 @@ def format_offline_audit(data: dict[str, Any]) -> str:
         ),
         f"External imports: {', '.join(data['external_python_imports']) or 'none'}",
         f"Non-loopback hosts: {', '.join(data['non_loopback_hosts']) or 'none'}",
+        f"Telemetry/DNS endpoint signals: {data.get('telemetry_finding_count', 0)}",
     ]
+    for t in data.get("telemetry_findings", [])[:15]:
+        lines.append(f"  - {t['file']}:{t['line']} [{t['pattern']}] {t['detail']}")
     for f in data["url_findings"][:25]:
         lines.append(f"  - {f['file']}:{f['line']} [{f['host']}] {f['url']}")
     return "\n".join(lines)
@@ -4032,6 +4108,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_git.add_argument("--trend-window", type=int, default=10, help="Commits per trend window (default: 10).")
     p_git.add_argument("--overlap", action="store_true", help="Report multi-author files and handoff hotspots.")
     p_git.add_argument("--exit-risk", action="store_true", help="Report author exit-risk signals (revert streaks, stalled hot files).")
+    p_git.add_argument("--blob-risk", action="store_true", help="Flag large historical blobs by tracked path.")
+    p_git.add_argument("--blob-threshold", type=int, default=100000, help="Blob-risk byte threshold (default: 100000).")
 
     p_bis = sub.add_parser("bisect-plan", parents=[sub_common], help="Print a safe git bisect runbook with Python test templates.")
     p_bis.add_argument("good", help="Known-good revision.")
@@ -4144,6 +4222,8 @@ def main(argv: list[str] | None = None) -> int:
                 trend_window=args.trend_window,
                 overlap=args.overlap,
                 exit_risk=args.exit_risk,
+                blob_risk=args.blob_risk,
+                blob_threshold=args.blob_threshold,
             )
             _emit_result(args, payload, format_git_forensics, repo)
             return 0
