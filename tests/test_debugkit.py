@@ -873,6 +873,25 @@ def test_error_triage_flaky_hints(tmp_path: Path):
     assert comp["retry_markers"] == []
 
 
+def test_ast_summary_extra_security_flags(tmp_path: Path):
+    src = tmp_path / "extra.py"
+    src.write_text(
+        "from os import *\n"
+        "import hashlib\n"
+        "import random as rnd\n"
+        "API_TOKEN = 'literal-secret-value'\n"
+        "digest = hashlib.md5(b'x')\n"
+        "pick = rnd.randint(0, 10)\n",
+        encoding="utf-8",
+    )
+    proc = _run_cli(["ast-summary", str(src), "--format", "json"])
+    assert proc.returncode == 0
+    kinds = json.loads(proc.stdout)["flag_counts"]
+    assert kinds.get("wildcard-import", 0) >= 1, kinds
+    assert kinds.get("hardcoded-secret", 0) >= 1, kinds
+    assert kinds.get("weak-crypto", 0) >= 2, kinds
+
+
 def test_offline_audit_and_env_diag_and_selftest(tmp_path: Path):
     (tmp_path / "cfg.py").write_text(
         "GOOD = 'http://127.0.0.1:4173'\n"
@@ -923,6 +942,7 @@ def _run_standalone() -> int:
         test_git_forensics_stale_and_trends,
         test_ast_summary_import_time_side_effects,
         test_error_triage_flaky_hints,
+        test_ast_summary_extra_security_flags,
         test_offline_audit_and_env_diag_and_selftest,
     ]
     failed = 0

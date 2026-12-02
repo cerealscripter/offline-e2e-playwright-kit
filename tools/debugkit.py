@@ -378,6 +378,13 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
                         "kind": "pickle" if "pickle" in top_mod.lower() else top_mod,
                         "detail": f"from {mod} import {', '.join(a.name + (f' as {a.asname}' if a.asname else '') for a in node.names)}",
                     })
+                if any(alias.name == "*" for alias in node.names):
+                    flags.append({
+                        "file": parsed.rel_path,
+                        "line": node.lineno,
+                        "kind": "wildcard-import",
+                        "detail": f"from {mod} import *",
+                    })
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
                 counts["loops"] += 1
             elif isinstance(node, ast.ExceptHandler):
@@ -401,6 +408,23 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
 
         # Pass 2: flag dangerous calls (including resolved module/symbol aliases).
         for node in ast.walk(parsed.tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                value = node.value
+                if (
+                    isinstance(value, ast.Constant) and isinstance(value.value, str)
+                    and any(
+                        isinstance(t, ast.Name)
+                        and any(tok in t.id.upper() for tok in ("PASSWORD", "SECRET", "TOKEN", "API_KEY"))
+                        for t in targets
+                    )
+                ):
+                    flags.append({
+                        "file": parsed.rel_path,
+                        "line": node.lineno,
+                        "kind": "hardcoded-secret",
+                        "detail": "literal assigned to credential-like name",
+                    })
             if isinstance(node, ast.Assert):
                 totals["asserts"] += 1
                 flags.append({
@@ -467,6 +491,13 @@ def analyze_ast_summary(target: Path) -> dict[str, Any]:
                             "line": node.lineno,
                             "kind": risky_kind,
                             "detail": f"call {func.value.id}.{func.attr}(...) -> {resolved_mod}.{func.attr}",
+                        })
+                    if resolved_mod in ("hashlib", "random") and func.attr in ("md5", "sha1", "random", "randint"):
+                        flags.append({
+                            "file": parsed.rel_path,
+                            "line": node.lineno,
+                            "kind": "weak-crypto",
+                            "detail": f"call {func.value.id}.{func.attr}(...)",
                         })
 
                 # shell=True is a high-signal shell-injection pattern
