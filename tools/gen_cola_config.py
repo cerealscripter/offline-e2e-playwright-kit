@@ -763,6 +763,22 @@ def validate_manifest(specs: Iterable[ToolSpec]) -> list[ToolSpec]:
     return items
 
 
+def list_modules(repo_root: Path) -> list[dict[str, object]]:
+    """Enumerate registered modules with resolved script paths and on-disk status."""
+    rows: list[dict[str, object]] = []
+    for module in sorted(MODULE_FILES):
+        try:
+            path = resolve_module_script(module, repo_root)
+            rows.append({
+                "module": module,
+                "script": path.as_posix(),
+                "exists": path.is_file(),
+            })
+        except (ValueError, FileNotFoundError) as exc:
+            rows.append({"module": module, "script": "", "exists": False, "error": str(exc)})
+    return rows
+
+
 def bootstrap_reports(
     report_dir: Path,
     specs: Iterable[ToolSpec],
@@ -1440,6 +1456,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply", action="store_true", help="Actually mutate git config for --install/--uninstall")
     ap.add_argument("--global-config-file", type=Path, default=None, help="Override target gitconfig file for --install/--uninstall")
     ap.add_argument("--emit-manifest", type=Path, default=None, help="Write deterministic JSON snapshot of resolved tools and exit")
+    ap.add_argument("--list-modules", action="store_true", help="List registered modules with script path and exists-on-disk status")
     ap.add_argument("--report-summary", action="store_true", help="Combine existing JSON audit reports into one human-readable view")
     ap.add_argument("--bootstrap-reports", type=Path, default=None, help="Run all audits with --json-out into a directory, then write SHA256SUMS.txt")
     ap.add_argument("--report-dir", type=Path, default=REPO_ROOT / "artifacts", help="Directory holding audit JSON reports for --report-summary")
@@ -1452,6 +1469,15 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("Choose either --install or --uninstall, not both.")
 
     token = args.portable_token or DEFAULT_PORTABLE_TOKEN
+
+    if args.list_modules:
+        rows = list_modules(args.repo_root)
+        if args.json:
+            print(json.dumps(rows, indent=2))
+        else:
+            for row in rows:
+                print(f"{row['module']}\t{row['script']}\texists={row['exists']}")
+        return 0
 
     if args.bootstrap_reports:
         boot_specs = load_manifest(args.manifest) if args.manifest else default_manifest()

@@ -1260,6 +1260,33 @@ def test_diff_manifest_drift_detection() -> None:
     assert "cola_bridge:brand-new-bridge-cmd" in report["parser_but_unconfigured"]
 
 
+def test_list_modules_enumerates_registry() -> None:
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"), "--list-modules"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    assert len(lines) == len(gcg.MODULE_FILES) == 2
+    for module in gcg.MODULE_FILES:
+        matching = [line for line in lines if line.startswith(module + "\t")]
+        assert len(matching) == 1
+        assert "exists=True" in matching[0]
+        assert "tools/" in matching[0]
+
+
+def test_list_modules_json_variant() -> None:
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"), "--list-modules", "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    rows = json.loads(proc.stdout)
+    assert len(rows) == 2
+    assert {row["module"] for row in rows} == set(gcg.MODULE_FILES)
+    for row in rows:
+        assert row["exists"] is True
+        assert row["script"].endswith(gcg.MODULE_FILES[row["module"]])
+
+
 def test_module_registry_rejects_unknown_module(tmp_path: Path) -> None:
     try:
         gcg.resolve_module_script("bogus_module", ROOT)

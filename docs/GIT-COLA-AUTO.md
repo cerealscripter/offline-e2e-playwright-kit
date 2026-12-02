@@ -46,6 +46,14 @@ py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\
 
 `--json-out` is supported by `--verify-only`, `--check-prompts`, and `--diff-manifest`; parent directories are created automatically.
 
+### List registered modules (`--list-modules`)
+
+```powershell
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --list-modules --json
+```
+
+Prints each module name, resolved script path, and whether that script exists on disk (useful for pre-flight checks on a fresh checkout).
+
 ### Emit a deterministic tool snapshot (`--emit-manifest`)
 
 ```powershell
