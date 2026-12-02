@@ -106,11 +106,18 @@ Reads the core reports (`cola-verify.json`, `cola-prompts.json`, `cola-drift.jso
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --summary-strict
 ```
 
-Under strict mode a missing `cola-emitted-snapshot.json` also fails; add `--allow-missing-snapshot` for informational runs that intentionally skip the CI emit step:
+Strict-mode opt-outs for missing optional artifacts (both are informational only; stale artifacts still fail):
+
+| Flag | Artifact tolerated when absent | Default (no flag) |
+| --- | --- | --- |
+| `--allow-missing-snapshot` | `cola-emitted-snapshot.json` | strict fails if missing |
+| `--allow-missing-modules` | `cola-modules.json` | strict fails if missing |
 
 ```powershell
-py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --summary-strict --allow-missing-snapshot
-``` Add `--json-out <path>` to also persist the combined summary as JSON (with `--checksum-manifest` if desired):
+py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --summary-strict --allow-missing-snapshot --allow-missing-modules
+```
+
+Add `--json-out <path>` to also persist the combined summary as JSON (with `--checksum-manifest` if desired):
 
 ```powershell
 py -3 "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\tools\gen_cola_config.py" --report-summary --report-dir "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts" --json-out "C:\Users\zacha\OneDrive\Documents\Default Project\playwright-offline-e2e\artifacts\cola-summary.json" --summary-strict

@@ -621,6 +621,37 @@ def test_bootstrap_reports_python3_interpreter(tmp_path: Path) -> None:
     assert summary.stdout.count("PASS") == 6
 
 
+def test_strict_fails_on_missing_modules_by_default(tmp_path: Path) -> None:
+    _prepare_reports(tmp_path)
+    (tmp_path / "cola-modules.json").unlink()
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--summary-strict", "--report-dir", str(tmp_path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode != 0
+    assert "modules  FAIL" in proc.stdout
+    assert "missing (strict requires modules artifact)" in proc.stdout
+
+
+def test_strict_allow_missing_modules_passes(tmp_path: Path) -> None:
+    _prepare_reports(tmp_path)
+    (tmp_path / "cola-modules.json").unlink()
+    out = tmp_path / "cola-summary.json"
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS_DIR / "gen_cola_config.py"),
+         "--report-summary", "--summary-strict", "--allow-missing-modules",
+         "--report-dir", str(tmp_path), "--json-out", str(out)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+    )
+    assert proc.returncode == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["ok"] is True
+    assert payload["allow_missing_modules"] is True
+    assert payload["checks"]["modules"]["ok"] is True
+    assert payload["checks"]["modules"]["detail"] == "missing (allowed)"
+
+
 def test_strict_fails_on_missing_emitted_snapshot(tmp_path: Path) -> None:
     report_dir = tmp_path / "artifacts"
     subprocess.run(
@@ -849,8 +880,8 @@ def test_report_summary_default_tolerates_stale_modules(tmp_path: Path) -> None:
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["ok"] is True
     assert payload["strict_optional"] is False
-    assert payload["checks"]["modules"]["ok"] is False
-    assert "missing/stale" in payload["checks"]["modules"]["detail"]
+    assert payload["checks"]["modules"]["ok"] is True
+    assert payload["checks"]["modules"]["detail"] == "missing (allowed)"
 
 
 def test_bootstrap_writes_modules_json(tmp_path: Path) -> None:

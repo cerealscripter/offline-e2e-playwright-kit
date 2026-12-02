@@ -855,6 +855,7 @@ def summarize_reports(
     *,
     strict_optional: bool = False,
     allow_missing_snapshot: bool = False,
+    allow_missing_modules: bool = False,
 ) -> dict[str, object]:
     """Combine existing JSON audit reports into one local-only summary.
 
@@ -939,11 +940,18 @@ def summarize_reports(
     ok = ok and manifest_ok
 
     modules = load("modules")
-    modules_digest_ok = digest_matches("modules") if isinstance(modules, list) else False
-    modules_ok = isinstance(modules, list) and bool(modules) and modules_digest_ok
+    if modules is None:
+        modules_ok = allow_missing_modules or not strict_optional
+        modules_detail = "missing (allowed)" if modules_ok else "missing (strict requires modules artifact)"
+    else:
+        modules_digest_ok = digest_matches("modules") if isinstance(modules, list) else False
+        modules_ok = isinstance(modules, list) and bool(modules) and modules_digest_ok
+        modules_detail = (
+            f"{len(modules)} modules, digest {'ok' if modules_digest_ok else 'missing/stale'}"
+        )
     result["modules"] = {
         "ok": modules_ok,
-        "detail": f"{len(modules) if isinstance(modules, list) else '?'} modules, digest {'ok' if modules_digest_ok else 'missing/stale'}",
+        "detail": modules_detail,
         "strict": strict_optional,
     }
 
@@ -975,6 +983,7 @@ def summarize_reports(
         "report_dir": str(report_dir),
         "strict_optional": strict_optional,
         "allow_missing_snapshot": allow_missing_snapshot,
+        "allow_missing_modules": allow_missing_modules,
         "checks": result,
     }
 
@@ -1519,6 +1528,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--report-summary", action="store_true", help="Combine existing JSON audit reports into one human-readable view")
     ap.add_argument("--summary-strict", action="store_true", help="With --report-summary, fail on stale/missing optional artifacts (cola-modules.json, cola-emitted-snapshot.json)")
     ap.add_argument("--allow-missing-snapshot", action="store_true", help="With --summary-strict, permit a missing cola-emitted-snapshot.json")
+    ap.add_argument("--allow-missing-modules", action="store_true", help="With --summary-strict, permit a missing cola-modules.json")
     ap.add_argument("--bootstrap-reports", type=Path, default=None, help="Run all audits with --json-out into a directory, then write SHA256SUMS.txt")
     ap.add_argument("--report-dir", type=Path, default=REPO_ROOT / "artifacts", help="Directory holding audit JSON reports for --report-summary")
     ap.add_argument("--dump-manifest", action="store_true", help="Print manifest JSON and exit")
@@ -1566,6 +1576,7 @@ def main(argv: list[str] | None = None) -> int:
             args.report_dir,
             strict_optional=args.summary_strict,
             allow_missing_snapshot=args.allow_missing_snapshot,
+            allow_missing_modules=args.allow_missing_modules,
         )
         if args.json_out:
             write_json_artifact(args.json_out, summary)
